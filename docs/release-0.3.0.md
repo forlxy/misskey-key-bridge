@@ -28,4 +28,5 @@
 - This repository has no remote configured yet, so push/release publication is unavailable until a private remote is added.
 - `npm run verify:publish` also checks that the package lock root version matches `package.json`, so a version bump cannot be tagged with stale lockfile metadata.
 - `npm run verify:publish` checks that `docs/release-0.3.0.md` exists and names `Release 0.3.0` before push, so a version tag is not published with missing or stale release notes.
+- `npm run verify:publish` checks that the current Node runtime satisfies `package.json` engines before push, so publication cannot accidentally run under an unsupported Node major version.
 - `npm run verify:release` checks whitespace in both unstaged and staged diffs, so staged release fixes cannot bypass `git diff --check`.

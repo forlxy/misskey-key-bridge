@@ -29,11 +29,39 @@ function printHelp() {
   node scripts/publish-check.mjs
 
 Checks:
+  current Node version satisfies package engines
   clean git worktree
   package-lock root version matches package version
   release notes exist and name the package version
   HEAD tag matches package version
   at least one git remote is configured`);
+}
+
+function parseVersion(version) {
+  const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(version);
+  if (!match) return null;
+  return match.slice(1).map((part) => Number.parseInt(part, 10));
+}
+
+function compareVersions(left, right) {
+  for (let index = 0; index < 3; index += 1) {
+    if (left[index] > right[index]) return 1;
+    if (left[index] < right[index]) return -1;
+  }
+  return 0;
+}
+
+function nodeSatisfiesEngine(currentVersion, requirement) {
+  if (!requirement) return true;
+  const match = /^>=\s*(\d+\.\d+\.\d+)$/.exec(requirement.trim());
+  if (!match) {
+    throw new Error(`unsupported package engines.node requirement: ${requirement}`);
+  }
+
+  const current = parseVersion(currentVersion);
+  const minimum = parseVersion(match[1]);
+  if (!current || !minimum) return false;
+  return compareVersions(current, minimum) >= 0;
 }
 
 async function main() {
@@ -47,6 +75,10 @@ async function main() {
   const expectedTag = `v${pkg.version}`;
   const releaseNotesPath = `docs/release-${pkg.version}.md`;
   const failures = [];
+
+  if (!nodeSatisfiesEngine(process.versions.node, pkg.engines?.node)) {
+    failures.push(`Node ${process.versions.node} does not satisfy engines.node ${pkg.engines.node}`);
+  }
 
   const lockRoot = lock.packages?.[''];
   if (lock.version !== pkg.version || lockRoot?.version !== pkg.version) {

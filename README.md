@@ -77,4 +77,4 @@ npm run verify:release:real -- config.local.json 300000 5
 
 The normal local Meta API at `127.0.0.1:4000` may be stopped; `verify:real` is the bridge-managed real path for that case.
 
-`npm run verify:release` checks script syntax, unit tests, and whitespace in both unstaged and staged diffs. `npm run verify:publish` checks that the worktree is clean, `package-lock.json` matches `package.json`, `docs/release-X.Y.Z.md` exists and names the same version, HEAD has the matching `vX.Y.Z` tag, and a git remote is configured. It does not push by itself.
+`npm run verify:release` checks script syntax, unit tests, and whitespace in both unstaged and staged diffs. `npm run verify:publish` checks that the current Node runtime satisfies `package.json` engines, the worktree is clean, `package-lock.json` matches `package.json`, `docs/release-X.Y.Z.md` exists and names the same version, HEAD has the matching `vX.Y.Z` tag, and a git remote is configured. It does not push by itself.

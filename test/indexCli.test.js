@@ -45,9 +45,43 @@ test('publish check help exits cleanly', async () => {
   assert.equal(result.code, 0);
   assert.match(result.stdout, /Usage:/);
   assert.match(result.stdout, /verify:publish/);
+  assert.match(result.stdout, /current Node version satisfies package engines/);
   assert.match(result.stdout, /package-lock root version/);
   assert.match(result.stdout, /release notes exist and name/);
   assert.equal(result.stderr, '');
+});
+
+test('publish check rejects unsatisfied Node engine', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-publish-check-'));
+  await mkdir(join(dir, 'docs'), { recursive: true });
+  await writeFile(join(dir, 'package.json'), JSON.stringify({
+    name: 'misskey-key-bridge',
+    version: '0.3.0',
+    engines: {
+      node: '>=999.0.0',
+    },
+  }), 'utf8');
+  await writeFile(join(dir, 'package-lock.json'), JSON.stringify({
+    name: 'misskey-key-bridge',
+    version: '0.3.0',
+    lockfileVersion: 3,
+    packages: {
+      '': {
+        name: 'misskey-key-bridge',
+        version: '0.3.0',
+      },
+    },
+  }), 'utf8');
+  await writeFile(join(dir, 'docs', 'release-0.3.0.md'), '# Release 0.3.0\n', 'utf8');
+
+  try {
+    const result = await execNode([join(process.cwd(), 'scripts/publish-check.mjs')], { cwd: dir });
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /Node \d+\.\d+\.\d+ does not satisfy engines\.node >=999\.0\.0/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('publish check rejects stale package lock version', async () => {
