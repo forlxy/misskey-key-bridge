@@ -28,9 +28,9 @@ Clients subscribe by sending a `connect` message with a channel name and local i
 
 For this deployment target, `POST /api/chat/rooms/show` was verified against `https://dc.hhhl.cc/` for the configured room, and the stream connection to `wss://dc.hhhl.cc/streaming` opens successfully with the provided access token. The main stream can be quiet when no relevant message is being sent, so room matching remains payload-based through configurable `roomIdPaths`.
 
-The target instance also exposes `POST /api/chat/messages/room-timeline`. Timeline messages use `text`, `fromUser`, and `toRoomId`, so the default normalization paths include those fields. `npm run scan -- config.local.json 5` can scan the latest five real messages and process matches through the same save, validation, Meta API, and Codex auth flow used by streaming events. Scan output includes final queue statistics so backpressure, dropped events, and concurrency settings are visible in real one-shot verification.
+The target instance also exposes `POST /api/chat/messages/room-timeline`. Timeline messages use `text`, `fromUser`, and `toRoomId`, so the default normalization paths include those fields. `npm run scan -- config.local.json 5` can scan the latest five real messages and process matches through the same save, validation, Meta API, and Codex auth flow used by streaming events. Scan output includes duration and final queue statistics so backpressure, dropped events, and concurrency settings are visible in real one-shot verification.
 
-`npm run import-test -- config.local.json` is the direct real-import smoke path. It validates `OPENAI_API_KEY` or `validation.testKey`, imports that key into Meta API, and updates Codex auth according to config. It does not wait for a matching Misskey message.
+`npm run import-test -- config.local.json` is the direct real-import smoke path. It validates `OPENAI_API_KEY` or `validation.testKey`, imports that key into Meta API, and updates Codex auth according to config. It does not wait for a matching Misskey message. The JSON report includes total duration plus per-stage timings for Meta API preflight, validation, import, and Codex auth update.
 
 ## Meta API Contract
 
@@ -56,6 +56,7 @@ Expected behavior:
 - Codex auth updates are disabled unless `codexAuth` is configured, and writes are atomic.
 - Validation, Meta API, and probe requests use abort timeouts to avoid indefinite hangs.
 - Request and queue wait timeout timers are unref'ed where the runtime supports it, so short-lived commands are not kept alive only by cleanup timers.
+- Probe reports include per-check duration so real runs show whether Misskey, validation, Meta API, or Codex auth is the slow leg.
 - Meta API import can retry transient request failures or temporary 408/429/5xx responses with `metapi.importRetries` / `metapi.importRetryMs`; the import endpoint is idempotent, so retrying does not create duplicate keys.
 - The direct import smoke command checks Meta API health before spending a real AI validation request unless `metapi.preflightBeforeImport` is set to `false`.
 - Meta API probe checks `/api/desktop/health` before protected routes and can retry briefly with `metapi.probeRetries` / `metapi.probeRetryMs` while a local service starts.

@@ -216,6 +216,8 @@ export async function probeCodexAuth(config) {
 
 export async function runRealProbe(config, deps = {}) {
   const fetchImpl = deps.fetch || globalThis.fetch;
+  const now = deps.now || Date.now;
+  const startedAt = now();
   const checkFns = [
     ['misskey', () => probeMisskey(config, fetchImpl)],
     ['validation', () => probeValidation(config, fetchImpl)],
@@ -223,14 +225,19 @@ export async function runRealProbe(config, deps = {}) {
     ['codexAuth', () => probeCodexAuth(config)],
   ];
   const checks = await Promise.all(checkFns.map(async ([name, check]) => {
+    const checkStartedAt = now();
     try {
-      return await check();
+      return { ...await check(), durationMs: Math.max(0, now() - checkStartedAt) };
     } catch (error) {
-      return result(name, false, { message: error?.message || String(error) });
+      return result(name, false, {
+        message: error?.message || String(error),
+        durationMs: Math.max(0, now() - checkStartedAt),
+      });
     }
   }));
   return {
     ok: checks.every((check) => check.ok),
+    durationMs: Math.max(0, now() - startedAt),
     checks,
   };
 }

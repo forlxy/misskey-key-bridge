@@ -13,14 +13,31 @@ function summarizeImportResult(result) {
   };
 }
 
+async function measureStep(timings, name, now, action) {
+  const startedAt = now();
+  try {
+    return await action();
+  } finally {
+    timings[name] = Math.max(0, now() - startedAt);
+  }
+}
+
 export async function importConfiguredTestKey(config, deps = {}) {
+  const now = deps.now || Date.now;
+  const startedAt = now();
+  const timings = {};
+  const finish = (report) => ({
+    ...report,
+    durationMs: Math.max(0, now() - startedAt),
+    timings,
+  });
   const key = config.validation?.testKey || process.env.OPENAI_API_KEY;
   if (!key) {
-    return {
+    return finish({
       ok: false,
       status: 'missing_key',
       message: 'OPENAI_API_KEY or validation.testKey is required for import-test',
-    };
+    });
   }
 
   const validateKey = deps.validateKey || validateOpenAiCompatibleKey;
@@ -28,61 +45,63 @@ export async function importConfiguredTestKey(config, deps = {}) {
   const updateAuth = deps.updateCodexAuthKey || updateCodexAuthKey;
   const metapiPreflight = deps.probeMetapi || probeMetapi;
   if (config.metapi?.preflightBeforeImport !== false) {
-    const metapi = await metapiPreflight(config, deps.fetch);
+    const metapi = await measureStep(timings, 'metapiPreflightMs', now, () => metapiPreflight(config, deps.fetch));
     if (!metapi.ok) {
-      return {
+      return finish({
         ok: false,
         status: 'metapi_unavailable',
         keyMasked: maskKey(key),
         metapi,
-      };
+      });
     }
   }
 
-  const validation = await validateKey(key, config.validation, deps.fetch);
+  const validation = await measureStep(timings, 'validationMs', now, () => validateKey(key, config.validation, deps.fetch));
   if (!validation.ok) {
-    return {
+    return finish({
       ok: false,
       status: 'invalid_key',
       keyMasked: maskKey(key),
       validation,
-    };
+    });
   }
 
   let imported;
   try {
-    imported = await importKey(key, config.metapi, deps.fetch);
+    imported = await measureStep(timings, 'importMs', now, () => importKey(key, config.metapi, deps.fetch));
   } catch (error) {
-    return {
+    return finish({
       ok: false,
       status: 'import_failed',
       keyMasked: maskKey(key),
       validation: { ok: true, status: validation.status },
       message: error?.message || String(error),
-    };
+    });
   }
 
   let codexAuth;
   try {
-    codexAuth = config.codexAuth && config.codexAuth.enabled !== false
-      ? await updateAuth(key, config.codexAuth)
-      : { skipped: true };
+    codexAuth = await measureStep(timings, 'codexAuthMs', now, () => (
+      config.codexAuth && config.codexAuth.enabled !== false
+        ? updateAuth(key, config.codexAuth)
+        : { skipped: true }
+    ));
   } catch (error) {
-    return {
+    return finish({
       ok: false,
       status: 'codex_auth_failed',
       keyMasked: maskKey(key),
       validation: { ok: true, status: validation.status },
       imported: summarizeImportResult(imported),
       message: error?.message || String(error),
-    };
+    });
   }
-  return {
+  return finish({
     ok: true,
     status: 'imported',
     keyMasked: maskKey(key),
     validation: { ok: true, status: validation.status },
     imported: summarizeImportResult(imported),
     codexAuth,
-  };
+  });
 }

@@ -62,6 +62,7 @@ async function main() {
   }
 
   if (scanOnce) {
+    const startedAt = Date.now();
     const results = await scanConfiguredRooms(config, handleEvent, {
       limit: scanLimit,
       onError: logRuntimeError,
@@ -70,7 +71,12 @@ async function main() {
       acc[item.status] = (acc[item.status] || 0) + 1;
       return acc;
     }, {});
-    console.log(JSON.stringify({ scanned: results.length, counts, queue: eventQueue.stats() }, null, 2));
+    console.log(JSON.stringify({
+      scanned: results.length,
+      counts,
+      durationMs: Math.max(0, Date.now() - startedAt),
+      queue: eventQueue.stats(),
+    }, null, 2));
     return 0;
   }
 

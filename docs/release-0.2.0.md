@@ -5,15 +5,15 @@
 - Monitor configured Misskey chat room messages from both live streaming and one-shot room timeline scans.
 - Match the configured sender and `sk-` content rule without logging full keys.
 - Save matched content locally, validate keys through OpenAI-compatible Responses, import valid keys into Meta API, and update configured Codex auth.
-- Bound runtime concurrency, stale queued events, duplicate successful key imports, Meta API preflight, idempotent Meta API import retries, startup config validation, concise fatal CLI errors, unref'ed cleanup timers, and external request timeouts.
+- Bound runtime concurrency, stale queued events, duplicate successful key imports, Meta API preflight, idempotent Meta API import retries, startup config validation, concise fatal CLI errors, probe/import/scan timing, unref'ed cleanup timers, and external request timeouts.
 
 ## Verification
 
 - `npm test`: 75 passed, 1 skipped on Windows ACL mode checks.
-- `npm run scan -- config.local.json 5`: scanned 5 real room messages, all unmatched, queue dropped=0.
-- Real AI Responses check: `https://ai2.hhhl.cc/v1/responses` returned HTTP 200 with model `gpt-5.5`.
-- `npm run import-test -- config.local.json`: stopped at Meta API preflight and reported `ECONNREFUSED 127.0.0.1:4000` in structured JSON because the local Meta API service is not listening.
-- Current bridge probe passes Misskey, history, AI Responses, and Codex auth. Meta API is not currently verified because `http://127.0.0.1:4000/api/desktop/health` is not reachable on this machine.
+- `npm run scan -- config.local.json 5`: scanned 5 real room messages in 768ms, all unmatched, queue dropped=0.
+- Real AI Responses check: `https://ai2.hhhl.cc/v1/responses` returned HTTP 200 with model `gpt-5.5`; this probe leg took 2418ms in the latest local run.
+- `npm run import-test -- config.local.json`: stopped at Meta API preflight in 23ms and reported `ECONNREFUSED 127.0.0.1:4000` in structured JSON because the local Meta API service is not listening.
+- Current bridge probe passes Misskey, history, AI Responses, and Codex auth. Meta API is not currently verified because `http://127.0.0.1:4000/api/desktop/health` is not reachable on this machine; the latest local Meta API probe leg failed in 34ms.
 
 ## Known Operational Notes
 
@@ -21,4 +21,5 @@
 - A running Meta API service is required for normal `npm start` imports when using the default local config.
 - The probe checks public Meta API health before protected downstream-key routes, so a stopped service is reported separately from an auth or import failure.
 - `npm run import-test -- config.local.json` is the direct real-import smoke path once Meta API is reachable.
+- A sibling `metapi` runtime smoke attempt on a temporary port did not become healthy in the latest local run; its server log stopped at `runtime-db-bootstrap:start`, so the remaining blocker is outside the bridge process.
 - This repository has no remote configured yet, so the release tag is local until a private remote is added.

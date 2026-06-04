@@ -21,7 +21,12 @@ const config = {
 
 test('validates, imports, and updates codex auth for configured test key', async () => {
   const calls = [];
+  let clock = 1000;
   const report = await importConfiguredTestKey(config, {
+    now: () => {
+      clock += 5;
+      return clock;
+    },
     probeMetapi: async () => ({ ok: true }),
     validateKey: async (key) => {
       calls.push(['validate', key]);
@@ -45,6 +50,13 @@ test('validates, imports, and updates codex auth for configured test key', async
     action: 'created',
     id: 'key-1',
     message: undefined,
+  });
+  assert.equal(report.durationMs, 45);
+  assert.deepEqual(report.timings, {
+    metapiPreflightMs: 5,
+    validationMs: 5,
+    importMs: 5,
+    codexAuthMs: 5,
   });
   assert.deepEqual(calls, [
     ['validate', 'sk-valid123'],

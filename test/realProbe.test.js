@@ -57,7 +57,9 @@ test('runs real probe checks with injected transport', async () => {
   });
 
   assert.equal(report.ok, true);
+  assert.equal(typeof report.durationMs, 'number');
   assert.deepEqual(report.checks.map((check) => check.name), ['misskey', 'validation', 'metapi', 'codexAuth']);
+  assert.equal(report.checks.every((check) => typeof check.durationMs === 'number'), true);
   assert.equal(calls.some((call) => call.url === 'https://api.example/v1/responses'), true);
 });
 
