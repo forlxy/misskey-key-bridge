@@ -406,7 +406,7 @@ async function main() {
     METAPI_BASE_URL: baseUrl,
     METAPI_TOKEN: authToken,
   };
-  const verifiedConfig = options.subprocessChecks ? null : await loadVerifiedConfig(options.configPath, {
+  const verifiedConfig = await loadVerifiedConfig(options.configPath, {
     METAPI_BASE_URL: baseUrl,
     METAPI_TOKEN: authToken,
   });
