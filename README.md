@@ -47,6 +47,7 @@ npm run import-test -- config.local.json
 npm run verify:real -- config.local.json 180000 5
 npm run verify:release
 npm run verify:release:real -- config.local.json 180000 5
+npm run verify:publish
 ```
 
 `probe` checks Misskey identity, configured rooms, recent room history, Streaming subscription, validation, Meta API, and Codex auth.
@@ -75,3 +76,5 @@ npm run verify:release:real -- config.local.json 180000 5
 ```
 
 The normal local Meta API at `127.0.0.1:4000` may be stopped; `verify:real` is the bridge-managed real path for that case.
+
+`npm run verify:publish` checks that the worktree is clean, HEAD has the matching `vX.Y.Z` tag, and a git remote is configured. It does not push by itself.

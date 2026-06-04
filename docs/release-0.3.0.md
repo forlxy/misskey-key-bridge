@@ -10,6 +10,7 @@
 ## Verification
 
 - `npm run verify:release:real -- config.local.json 180000 5` passed the release gate: script syntax, 87 passed / 1 skipped unit tests, bridge-managed real verification, and `git diff --check`.
+- After adding the publish gate, `npm test` passed with 88 passed / 1 skipped unit tests.
 - The real verification completed in 132055ms, made the temporary Meta API route healthy through HTTP polling in 117125ms, and overlapped independent checks while Meta API booted.
 - The latest child startup `listen:end` was 92740ms with migration skipped from the cached template, and the report kept that listen hint separate from final HTTP health readiness.
 - The probe leg started from the `stdout-listen` hint, checked the protected downstream-key list with `downstreamAttempts=1`, and finished successfully before the immediate import-test reused the same preflight cache.
