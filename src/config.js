@@ -96,6 +96,7 @@ export function assertConfig(config) {
   validateNonNegativeNumber(config.misskey?.reconnectMaxMs, 'misskey.reconnectMaxMs', errors);
   validateNonNegativeNumber(config.misskey?.reconnectFactor, 'misskey.reconnectFactor', errors);
   validateNonNegativeNumber(config.misskey?.reconnectJitterRatio, 'misskey.reconnectJitterRatio', errors);
+  validateNonNegativeNumber(config.misskey?.connectTimeoutMs, 'misskey.connectTimeoutMs', errors);
   validateNonNegativeNumber(config.misskey?.pingIntervalMs, 'misskey.pingIntervalMs', errors);
   validateNonNegativeNumber(config.misskey?.historyLimit, 'misskey.historyLimit', errors);
   validateNonNegativeNumber(config.misskey?.historyProbeLimit, 'misskey.historyProbeLimit', errors);

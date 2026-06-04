@@ -14,6 +14,7 @@
     "reconnectMaxMs": 30000,
     "reconnectFactor": 2,
     "reconnectJitterRatio": 0.2,
+    "connectTimeoutMs": 15000,
     "pingIntervalMs": 30000,
     "historyLimit": 20,
     "historyProbeLimit": 5,

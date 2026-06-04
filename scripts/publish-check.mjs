@@ -96,7 +96,11 @@ async function main() {
   }
 
   const status = await runGit(['status', '--short']);
-  if (status.stdout) failures.push('git worktree is not clean');
+  if (status.code !== 0) {
+    failures.push(`git status failed${status.stderr ? `: ${status.stderr}` : ''}`);
+  } else if (status.stdout) {
+    failures.push('git worktree is not clean');
+  }
 
   const describe = await runGit(['describe', '--tags', '--exact-match', 'HEAD']);
   if (describe.code !== 0 || describe.stdout !== expectedTag) {

@@ -120,6 +120,7 @@ test('backs off reconnect attempts with a bounded delay', () => {
     reconnectMs: 100,
     reconnectMaxMs: 500,
     reconnectJitterRatio: 0,
+    connectTimeoutMs: 0,
   }, async () => {}, {
     WebSocketImpl: FakeWebSocket,
     setTimeout: (handler, delay) => {
@@ -150,6 +151,7 @@ test('can restart the same stream instance after stop', () => {
     baseUrl: 'https://misskey.example',
     token: 'token',
     channels: [],
+    connectTimeoutMs: 0,
   }, async () => {}, {
     WebSocketImpl: FakeWebSocket,
     shouldReconnect: true,
@@ -178,6 +180,7 @@ test('stop detaches the active socket before closing it', () => {
     channels: [],
     reconnectMs: 100,
     reconnectJitterRatio: 0,
+    connectTimeoutMs: 0,
   }, async () => {}, {
     WebSocketImpl: FakeWebSocket,
     setTimeout: (handler, delay) => {
@@ -208,6 +211,7 @@ test('ignores stale socket close events after a newer socket starts', () => {
     channels: [],
     reconnectMs: 100,
     reconnectJitterRatio: 0,
+    connectTimeoutMs: 0,
   }, async () => {}, {
     WebSocketImpl: FakeWebSocket,
     setTimeout: (handler, delay) => {
@@ -225,6 +229,42 @@ test('ignores stale socket close events after a newer socket starts', () => {
   assert.equal(firstSocket.closed, true);
   assert.deepEqual(delays, []);
   assert.equal(statuses.some((event) => event.status === 'reconnecting'), false);
+});
+
+test('connection timeout closes stuck socket and schedules reconnect', () => {
+  FakeWebSocket.instances = [];
+  const timers = [];
+  const delays = [];
+  const errors = [];
+  const statuses = [];
+  const stream = new MisskeyStream({
+    baseUrl: 'https://misskey.example',
+    token: 'token',
+    channels: [],
+    connectTimeoutMs: 50,
+    reconnectMs: 100,
+    reconnectJitterRatio: 0,
+  }, async () => {}, {
+    WebSocketImpl: FakeWebSocket,
+    setTimeout: (handler, delay) => {
+      timers.push({ handler, delay });
+      delays.push(delay);
+      return timers.length;
+    },
+    clearTimeout: () => {},
+    onError: (error) => errors.push(error?.message || String(error)),
+    onStatus: (event) => statuses.push(event),
+  });
+
+  const socket = stream.start();
+  timers[0].handler();
+
+  assert.equal(socket.closed, true);
+  assert.deepEqual(errors, ['Misskey stream connect timed out after 50ms']);
+  assert.deepEqual(delays, [50, 100]);
+  assert.deepEqual(statuses.filter((event) => event.status === 'reconnecting'), [
+    { status: 'reconnecting', delayMs: 100, attempt: 1 },
+  ]);
 });
 
 test('starts optional websocket heartbeat after subscribe', () => {

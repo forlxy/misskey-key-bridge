@@ -140,6 +140,36 @@ test('publish check rejects missing release notes', async () => {
   }
 });
 
+test('publish check reports when git status cannot run', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-publish-check-'));
+  await mkdir(join(dir, 'docs'), { recursive: true });
+  await writeFile(join(dir, 'package.json'), JSON.stringify({
+    name: 'misskey-key-bridge',
+    version: '0.3.0',
+  }), 'utf8');
+  await writeFile(join(dir, 'package-lock.json'), JSON.stringify({
+    name: 'misskey-key-bridge',
+    version: '0.3.0',
+    lockfileVersion: 3,
+    packages: {
+      '': {
+        name: 'misskey-key-bridge',
+        version: '0.3.0',
+      },
+    },
+  }), 'utf8');
+  await writeFile(join(dir, 'docs', 'release-0.3.0.md'), '# Release 0.3.0\n', 'utf8');
+
+  try {
+    const result = await execNode([join(process.cwd(), 'scripts/publish-check.mjs')], { cwd: dir });
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /git status failed/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('publish check rejects release notes for another version', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'bridge-publish-check-'));
   await mkdir(join(dir, 'docs'), { recursive: true });
