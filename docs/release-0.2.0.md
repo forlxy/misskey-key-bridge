@@ -10,11 +10,11 @@
 ## Verification
 
 - `npm test`: 82 passed, 1 skipped on Windows ACL mode checks.
-- `npm run scan -- config.local.json 5`: scanned 5 real room messages in 822ms during the latest real verification, all unmatched, queue dropped=0, Meta API preflight checks=0.
-- Real AI Responses check: `https://ai2.hhhl.cc/v1/responses` returned HTTP 200 with model `gpt-5.5`; this probe leg took 3526ms in the latest bridge-managed real verification.
+- `npm run scan -- config.local.json 5`: scanned 5 real room messages in 782ms during the latest real verification, all unmatched, queue dropped=0, Meta API preflight checks=0.
+- Real AI Responses check: `https://ai2.hhhl.cc/v1/responses` returned HTTP 200 with model `gpt-5.5`; this probe leg took 2580ms in the latest bridge-managed real verification.
 - `npm run import-test -- config.local.json`: stopped at Meta API preflight in 27ms and reported `ECONNREFUSED 127.0.0.1:4000` in structured JSON because the local Meta API service is not listening.
 - Current bridge probe passes Misskey identity, room, history, Streaming connection with 1 configured channel subscription, AI Responses, and Codex auth. Meta API is not currently verified because `http://127.0.0.1:4000/api/desktop/health` is not reachable on this machine; the latest local Meta API probe leg failed in 41ms.
-- `npm run verify:real -- config.local.json 180000 5` passed against a sibling Meta API downstream-key route process on `127.0.0.1:49100`: probe passed, import-test created the downstream key, Codex auth updated, and scan completed. The latest run took 53596ms to make the temporary Meta API route healthy; child startup logs showed migration skipped from the cached template and `listen:end` at 30422ms. `import-test` itself took 3080ms with 28ms Meta API preflight, 3038ms AI validation, 11ms import, and 3ms Codex auth update.
+- `npm run verify:real -- config.local.json 180000 5` passed against a sibling Meta API downstream-key route process on `127.0.0.1:49100`: probe passed, import-test created the downstream key, Codex auth updated, and scan completed. The latest structured report took 100216ms overall, made the temporary Meta API route healthy in 89294ms, and showed child startup `listen:end` at 59605ms with migration skipped from the cached template. `import-test` itself took 2137ms with 32ms Meta API preflight, 2091ms AI validation, 10ms import, and 4ms Codex auth update.
 
 ## Known Operational Notes
 

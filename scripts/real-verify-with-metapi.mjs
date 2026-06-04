@@ -90,6 +90,17 @@ function createListenSignal(child) {
   return signal;
 }
 
+function parseStartupStages(stdout) {
+  const stages = [];
+  const pattern = /^\[minimal-metapi\] (.+) \+(\d+)ms$/;
+  for (const line of String(stdout || '').split(/\r?\n/g)) {
+    const match = line.match(pattern);
+    if (!match) continue;
+    stages.push({ stage: match[1], elapsedMs: Number(match[2]) });
+  }
+  return stages;
+}
+
 async function waitForMinimalListen(child, listenSignal, timeoutMs) {
   const startedAt = Date.now();
   const result = await Promise.race([
@@ -108,6 +119,7 @@ async function waitForMinimalListen(child, listenSignal, timeoutMs) {
 
 function runNode(args, env) {
   return new Promise((resolveRun) => {
+    const startedAt = Date.now();
     const child = spawn(process.execPath, args, {
       cwd: repoRoot,
       env,
@@ -123,10 +135,10 @@ function runNode(args, env) {
       stderr += chunk;
     });
     child.once('exit', (code, signal) => {
-      resolveRun({ code, signal, stdout, stderr });
+      resolveRun({ code, signal, stdout, stderr, durationMs: Math.max(0, Date.now() - startedAt) });
     });
     child.once('error', (error) => {
-      resolveRun({ code: null, signal: null, stdout, stderr, error: error.message });
+      resolveRun({ code: null, signal: null, stdout, stderr, error: error.message, durationMs: Math.max(0, Date.now() - startedAt) });
     });
   });
 }
@@ -151,7 +163,7 @@ async function stopChild(child) {
   child.kill('SIGTERM');
   const exited = await Promise.race([
     new Promise((resolveExit) => child.once('exit', () => resolveExit(true))),
-    sleep(10000).then(() => false),
+    sleep(2000).then(() => false),
   ]);
   if (!exited) {
     child.kill('SIGKILL');
@@ -222,6 +234,7 @@ stage(\`listen:end \${host}:\${port}\`);
 }
 
 async function main() {
+  const startedAt = Date.now();
   const options = parseArgs(process.argv.slice(2));
   if (!process.env.OPENAI_API_KEY) {
     throw new Error('OPENAI_API_KEY is required for real verification');
@@ -274,6 +287,10 @@ async function main() {
     shell: false,
     windowsHide: true,
   });
+  let metapiStdout = '';
+  metapi.stdout.on('data', (chunk) => {
+    metapiStdout += chunk;
+  });
   const listenSignal = options.fullMetapi ? null : createListenSignal(metapi);
   metapi.stdout.pipe(createWriteStream(stdoutPath, { flags: 'a' }));
   metapi.stderr.pipe(createWriteStream(stderrPath, { flags: 'a' }));
@@ -315,14 +332,16 @@ async function main() {
         baseUrl,
         healthReadyMs: health.readyMs,
         healthAttempts: health.attempts,
+        startupStages: parseStartupStages(metapiStdout),
         stdoutPath,
         stderrPath,
       },
       commands: {
-        probe: { exitCode: probe.code, report: parseLastJsonObject(probe.stdout), stderr: probe.stderr.trim() },
-        importTest: { exitCode: importTest.code, report: parseLastJsonObject(importTest.stdout), stderr: importTest.stderr.trim() },
-        scan: { exitCode: scan.code, report: parseLastJsonObject(scan.stdout), stderr: scan.stderr.trim() },
+        probe: { exitCode: probe.code, durationMs: probe.durationMs, report: parseLastJsonObject(probe.stdout), stderr: probe.stderr.trim() },
+        importTest: { exitCode: importTest.code, durationMs: importTest.durationMs, report: parseLastJsonObject(importTest.stdout), stderr: importTest.stderr.trim() },
+        scan: { exitCode: scan.code, durationMs: scan.durationMs, report: parseLastJsonObject(scan.stdout), stderr: scan.stderr.trim() },
       },
+      durationMs: Math.max(0, Date.now() - startedAt),
     };
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.ok ? 0 : 1;
