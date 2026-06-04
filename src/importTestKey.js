@@ -13,6 +13,14 @@ function summarizeImportResult(result) {
   };
 }
 
+function summarizeValidationResult(validation) {
+  return {
+    ok: true,
+    status: validation.status,
+    ...(validation.reusedFromProbe ? { reusedFromProbe: true } : {}),
+  };
+}
+
 async function measureStep(timings, name, now, action) {
   const startedAt = now();
   try {
@@ -100,7 +108,7 @@ export async function importConfiguredTestKey(config, deps = {}) {
     ok: true,
     status: 'imported',
     keyMasked: maskKey(key),
-    validation: { ok: true, status: validation.status },
+    validation: summarizeValidationResult(validation),
     imported: summarizeImportResult(imported),
     codexAuth,
   });

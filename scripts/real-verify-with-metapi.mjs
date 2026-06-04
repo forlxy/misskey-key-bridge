@@ -173,6 +173,20 @@ async function probeMetapiAfterHealth(config, fetchImpl, healthPromise) {
   };
 }
 
+function resolveValidationKey(config) {
+  return config.validation?.testKey || process.env.OPENAI_API_KEY;
+}
+
+function cachedProbeValidation(probeReport, expectedKey) {
+  const validation = probeReport.checks?.find((check) => check.name === 'validation');
+  if (!expectedKey || !validation?.ok) return null;
+  return {
+    ok: true,
+    status: validation.status,
+    reusedFromProbe: true,
+  };
+}
+
 async function runInProcessChecks(options, env, healthPromise = null) {
   const previousEnv = {
     METAPI_BASE_URL: process.env.METAPI_BASE_URL,
@@ -192,8 +206,12 @@ async function runInProcessChecks(options, env, healthPromise = null) {
     } : {});
     const probeStartedAt = Date.now();
     const probeReport = await runRealProbe(config, { probeMetapi: metapiPreflight });
+    const validationFromProbe = cachedProbeValidation(probeReport, resolveValidationKey(config));
     const importStartedAt = Date.now();
-    const importReport = await importConfiguredTestKey(config, { probeMetapi: metapiPreflight });
+    const importReport = await importConfiguredTestKey(config, {
+      probeMetapi: metapiPreflight,
+      ...(validationFromProbe ? { validateKey: async () => validationFromProbe } : {}),
+    });
     const scanStartedAt = Date.now();
     const keyRegistry = createKeyRegistry(config.key?.dedupe || {});
     const eventQueue = createAsyncQueue(config.runtime?.eventQueue || {});

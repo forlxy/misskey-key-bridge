@@ -173,3 +173,19 @@ test('can skip Meta API preflight for compatibility', async () => {
   assert.equal(report.ok, true);
   assert.deepEqual(calls, ['validate', 'import']);
 });
+
+test('reports when import test reuses a prior real validation result', async () => {
+  const report = await importConfiguredTestKey(config, {
+    probeMetapi: async () => ({ ok: true }),
+    validateKey: async () => ({ ok: true, status: 200, reusedFromProbe: true }),
+    importKey: async () => ({ success: true, action: 'updated', item: { id: 'key-1' } }),
+    updateCodexAuthKey: async () => ({ path: 'unused' }),
+  });
+
+  assert.equal(report.ok, true);
+  assert.deepEqual(report.validation, {
+    ok: true,
+    status: 200,
+    reusedFromProbe: true,
+  });
+});
