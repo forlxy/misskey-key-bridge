@@ -77,6 +77,7 @@ Checks:
   node --check scripts/publish-check.mjs
   npm test
   git diff --check
+  git diff --cached --check
   optional real verification with npm run verify:real
   remote presence report`);
 }
@@ -108,6 +109,7 @@ async function main() {
   }
 
   await runStep('diff whitespace check', 'git', ['diff', '--check']);
+  await runStep('staged diff whitespace check', 'git', ['diff', '--cached', '--check']);
 
   const remotes = await gitRemoteStatus();
   if (remotes) {

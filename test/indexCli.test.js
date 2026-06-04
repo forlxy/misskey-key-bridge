@@ -35,6 +35,7 @@ test('release check help exits cleanly', async () => {
   assert.match(result.stdout, /Usage:/);
   assert.match(result.stdout, /verify:release:real/);
   assert.match(result.stdout, /publish-check\.mjs/);
+  assert.match(result.stdout, /git diff --cached --check/);
   assert.equal(result.stderr, '');
 });
 
