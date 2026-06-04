@@ -64,7 +64,7 @@ npm run verify:publish
 npm start -- config.local.json
 ```
 
-The service logs connection status and masked key outcomes only. A live stream connection that never opens is closed after `misskey.connectTimeoutMs` and then follows the normal reconnect backoff. It does not print full tokens or full API keys.
+The service logs connection status and masked key outcomes only. A live stream connection that never opens, emits an error without closing, or fails while sending subscriptions or heartbeat pings is closed and then follows the normal reconnect backoff. It does not print full tokens or full API keys.
 
 ## Release Gate
 

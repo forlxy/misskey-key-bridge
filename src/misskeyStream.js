@@ -68,13 +68,18 @@ export class MisskeyStream {
     });
     const socket = new this.WebSocketImpl(url);
     this.socket = socket;
-    this.startConnectTimer(socket);
+    this.startConnectTimer(socket, url.host);
     socket.addEventListener('open', () => {
       if (socket !== this.socket || this.closed) return;
       this.clearConnectTimer();
       this.reconnectAttempts = 0;
-      this.subscribe();
-      this.startHeartbeat();
+      try {
+        this.subscribe();
+        this.startHeartbeat(socket, url.host);
+      } catch (error) {
+        this.recoverSocket(socket, error, url.host);
+        return;
+      }
       this.onStatus({
         status: 'connected',
         host: url.host,
@@ -97,7 +102,7 @@ export class MisskeyStream {
     });
     socket.addEventListener('error', (event) => {
       if (socket !== this.socket || this.closed) return;
-      this.onError(event?.error || event);
+      this.recoverSocket(socket, event?.error || event, url.host);
     });
     return socket;
   }
@@ -138,15 +143,16 @@ export class MisskeyStream {
     }
   }
 
-  startHeartbeat() {
+  startHeartbeat(socket, host) {
     const intervalMs = Number(this.config.pingIntervalMs || 0);
     if (!intervalMs || intervalMs <= 0 || !this.setInterval) return;
     this.stopHeartbeat();
     this.pingTimer = this.setInterval(() => {
       try {
-        this.socket?.send?.(JSON.stringify({ type: 'ping' }));
+        if (socket !== this.socket || this.closed) return;
+        socket?.send?.(JSON.stringify({ type: 'ping' }));
       } catch (error) {
-        this.onError(error);
+        this.recoverSocket(socket, error, host);
       }
     }, intervalMs);
   }
@@ -172,22 +178,35 @@ export class MisskeyStream {
     this.connectTimer = null;
   }
 
-  startConnectTimer(socket) {
+  startConnectTimer(socket, host) {
     const timeoutMs = Number(this.config.connectTimeoutMs ?? this.config.streamProbeTimeoutMs ?? this.config.probeTimeoutMs ?? 15000);
     if (!timeoutMs || timeoutMs <= 0 || !this.setTimeout) return;
     this.clearConnectTimer();
     this.connectTimer = unrefTimer(this.setTimeout(() => {
       this.connectTimer = null;
       if (socket !== this.socket || this.closed) return;
-      this.onError(new Error(`Misskey stream connect timed out after ${timeoutMs}ms`));
-      this.socket = null;
-      try {
-        socket.close?.();
-      } catch (error) {
-        this.onError(error);
-      }
-      this.scheduleReconnect();
+      this.recoverSocket(socket, new Error(`Misskey stream connect timed out after ${timeoutMs}ms`), host);
     }, timeoutMs));
+  }
+
+  recoverSocket(socket, error, host) {
+    if (socket !== this.socket || this.closed) return;
+    this.clearConnectTimer();
+    this.stopHeartbeat();
+    this.onError(error);
+    this.socket = null;
+    try {
+      socket.close?.();
+    } catch (closeError) {
+      this.onError(closeError);
+    }
+    if (host) {
+      this.onStatus({
+        status: 'closed',
+        host,
+      });
+    }
+    this.scheduleReconnect();
   }
 
   getReconnectDelay() {

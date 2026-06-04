@@ -18,6 +18,7 @@ class FakeWebSocket {
   }
 
   send(message) {
+    if (this.throwOnSend) throw new Error(this.throwOnSend);
     this.sent.push(JSON.parse(message));
   }
 
@@ -265,6 +266,9 @@ test('connection timeout closes stuck socket and schedules reconnect', () => {
   assert.deepEqual(statuses.filter((event) => event.status === 'reconnecting'), [
     { status: 'reconnecting', delayMs: 100, attempt: 1 },
   ]);
+  assert.deepEqual(statuses.filter((event) => event.status === 'closed'), [
+    { status: 'closed', host: 'misskey.example' },
+  ]);
 });
 
 test('starts optional websocket heartbeat after subscribe', () => {
@@ -293,6 +297,111 @@ test('starts optional websocket heartbeat after subscribe', () => {
   assert.deepEqual(socket.sent[0], { type: 'ping' });
 });
 
+test('websocket error closes current socket and reconnects without waiting for close event', () => {
+  FakeWebSocket.instances = [];
+  const delays = [];
+  const errors = [];
+  const statuses = [];
+  const stream = new MisskeyStream({
+    baseUrl: 'https://misskey.example',
+    token: 'token',
+    channels: [],
+    reconnectMs: 100,
+    reconnectJitterRatio: 0,
+    connectTimeoutMs: 0,
+  }, async () => {}, {
+    WebSocketImpl: FakeWebSocket,
+    setTimeout: (handler, delay) => {
+      delays.push(delay);
+      return { handler };
+    },
+    clearTimeout: () => {},
+    onError: (error) => errors.push(error?.message || String(error)),
+    onStatus: (event) => statuses.push(event),
+  });
+
+  const socket = stream.start();
+  socket.emit('error', { error: new Error('socket failed') });
+
+  assert.equal(socket.closed, true);
+  assert.deepEqual(errors, ['socket failed']);
+  assert.deepEqual(delays, [100]);
+  assert.deepEqual(statuses.filter((event) => event.status === 'closed'), [
+    { status: 'closed', host: 'misskey.example' },
+  ]);
+  assert.deepEqual(statuses.filter((event) => event.status === 'reconnecting'), [
+    { status: 'reconnecting', delayMs: 100, attempt: 1 },
+  ]);
+});
+
+test('subscribe send failure closes socket and reconnects', () => {
+  FakeWebSocket.instances = [];
+  const delays = [];
+  const errors = [];
+  const stream = new MisskeyStream({
+    baseUrl: 'https://misskey.example',
+    token: 'token',
+    channels: [{ id: 'chat', name: 'main' }],
+    reconnectMs: 100,
+    reconnectJitterRatio: 0,
+    connectTimeoutMs: 0,
+  }, async () => {}, {
+    WebSocketImpl: FakeWebSocket,
+    setTimeout: (handler, delay) => {
+      delays.push(delay);
+      return { handler };
+    },
+    clearTimeout: () => {},
+    onError: (error) => errors.push(error?.message || String(error)),
+  });
+
+  const socket = stream.start();
+  socket.throwOnSend = 'send failed';
+  socket.emit('open');
+
+  assert.equal(socket.closed, true);
+  assert.deepEqual(errors, ['send failed']);
+  assert.deepEqual(delays, [100]);
+});
+
+test('heartbeat send failure closes socket and reconnects', () => {
+  FakeWebSocket.instances = [];
+  const intervalHandlers = [];
+  const delays = [];
+  const errors = [];
+  const stream = new MisskeyStream({
+    baseUrl: 'https://misskey.example',
+    token: 'token',
+    channels: [],
+    reconnectMs: 100,
+    reconnectJitterRatio: 0,
+    connectTimeoutMs: 0,
+    pingIntervalMs: 1000,
+  }, async () => {}, {
+    WebSocketImpl: FakeWebSocket,
+    setTimeout: (handler, delay) => {
+      delays.push(delay);
+      return { handler };
+    },
+    clearTimeout: () => {},
+    setInterval: (handler) => {
+      intervalHandlers.push(handler);
+      return intervalHandlers.length;
+    },
+    clearInterval: () => {},
+    onError: (error) => errors.push(error?.message || String(error)),
+  });
+
+  const socket = stream.start();
+  socket.emit('open');
+  socket.throwOnSend = 'ping failed';
+  intervalHandlers[0]();
+
+  assert.equal(socket.closed, true);
+  assert.deepEqual(errors, ['ping failed']);
+  assert.deepEqual(delays, [100]);
+});
+
 test('passes websocket errors to the configured error handler', () => {
   FakeWebSocket.instances = [];
   const errors = [];
@@ -310,4 +419,5 @@ test('passes websocket errors to the configured error handler', () => {
   socket.emit('error', { error: new Error('socket failed') });
 
   assert.deepEqual(errors, ['socket failed']);
+  assert.equal(socket.closed, true);
 });
