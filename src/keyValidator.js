@@ -1,4 +1,5 @@
 import { assertHttpsUrl } from './safeUrl.js';
+import { createTimeoutSignal } from './timeout.js';
 
 function redactKey(text, key) {
   if (!text || !key) return text;
@@ -36,8 +37,7 @@ export async function validateOpenAiCompatibleKey(key, options, fetchImpl = glob
   if (!key) return { ok: false, status: 0, message: 'key is empty' };
   if (!options?.baseUrl) throw new Error('validation.baseUrl is required');
   const url = buildOpenAiCompatibleUrl(options.baseUrl, options.endpoint);
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), options.timeoutMs || 15000);
+  const timeout = createTimeoutSignal(options.timeoutMs || 15000, 'validation');
   try {
     const response = await fetchImpl(url, {
       method: 'POST',
@@ -46,7 +46,7 @@ export async function validateOpenAiCompatibleKey(key, options, fetchImpl = glob
         'content-type': 'application/json',
       },
       body: JSON.stringify(buildValidationBody(options)),
-      signal: controller.signal,
+      signal: timeout.signal,
     });
     const text = await response.text();
     if (!response.ok) {
@@ -61,6 +61,6 @@ export async function validateOpenAiCompatibleKey(key, options, fetchImpl = glob
   } catch (error) {
     return { ok: false, status: 0, message: error?.message || 'validation failed' };
   } finally {
-    clearTimeout(timeout);
+    timeout.clear();
   }
 }

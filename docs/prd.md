@@ -22,6 +22,7 @@ Build a lightweight local automation service that monitors Misskey group-like ch
    - Save matched content to a configured file.
    - Support `overwrite` and `append` modes.
    - Append mode writes one line per match.
+   - Preserve matched content even when a duplicate key skips repeated downstream updates.
 
 4. API key validation:
    - Extract a key from matched content by configurable regular expression.
@@ -35,6 +36,7 @@ Build a lightweight local automation service that monitors Misskey group-like ch
    - After validation, call Meta API to import the key.
    - Use an idempotent import endpoint so repeated messages do not create duplicates.
    - Allow metadata such as name, group, tags, supported models, and enabled state.
+   - Bound request time so a stuck Meta API service does not stall the bridge indefinitely.
 
 6. Local Codex update:
    - After validation and Meta API import, write the key into the configured Codex `auth.json`.
@@ -45,6 +47,7 @@ Build a lightweight local automation service that monitors Misskey group-like ch
    - Unit tests must cover matching, saving, extraction, validation, Meta API import behavior, and streaming event routing without live external services.
    - Meta API route tests must cover create, update, and invalid payload cases.
    - Real local verification must include the configured AI provider and Misskey access where available.
+   - Real local verification should include a temporary Meta API instance when the main local service is not already running.
 
 ## Non-goals
 
@@ -59,4 +62,5 @@ Build a lightweight local automation service that monitors Misskey group-like ch
 - A matching message containing a valid API key triggers Meta API import.
 - A matching valid key updates the configured local Codex auth file.
 - Duplicate imports update the existing Meta API downstream key instead of failing.
+- Repeated key messages do not create unbounded duplicate validation/import requests.
 - Tests pass locally for the bridge project and the touched Meta API route.

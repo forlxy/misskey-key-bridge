@@ -48,3 +48,17 @@ test('does not send default metadata that would overwrite existing Meta API fiel
 
   assert.deepEqual(calls[0], { key: 'sk-valid123' });
 });
+
+test('passes timeout abort signal to Meta API import request', async () => {
+  const calls = [];
+  await importDownstreamKey('sk-valid123', {
+    baseUrl: 'http://127.0.0.1:4000',
+    token: 'admin-token',
+    timeoutMs: 1000,
+  }, async (url, init) => {
+    calls.push({ url: String(url), signal: init.signal });
+    return new Response(JSON.stringify({ success: true, action: 'updated', item: { id: 1 } }), { status: 200 });
+  });
+
+  assert.equal(calls[0].signal instanceof AbortSignal, true);
+});

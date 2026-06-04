@@ -3,6 +3,7 @@ import { MisskeyStream } from './misskeyStream.js';
 import { handleMisskeyEvent } from './pipeline.js';
 import { runRealProbe } from './realProbe.js';
 import { createKeyRegistry } from './keyRegistry.js';
+import { createAsyncQueue } from './asyncQueue.js';
 
 const args = process.argv.slice(2);
 const probe = args.includes('--probe');
@@ -17,9 +18,10 @@ if (probe) {
 }
 
 const keyRegistry = createKeyRegistry(config.key?.dedupe || {});
+const eventQueue = createAsyncQueue(config.runtime?.eventQueue || {});
 
 const stream = new MisskeyStream(config.misskey, async (event) => {
-  const result = await handleMisskeyEvent(event, config, { keyRegistry });
+  const result = await eventQueue.add(() => handleMisskeyEvent(event, config, { keyRegistry }));
   if (result.status === 'imported') {
     console.log(`imported ${result.keyMasked}`);
   } else if (result.status === 'duplicate_key') {

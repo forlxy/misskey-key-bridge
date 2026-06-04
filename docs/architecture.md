@@ -11,6 +11,8 @@
 - `keyValidator`: validates a key through an OpenAI-compatible Responses call by default, with a legacy chat completions option.
 - `metapiClient`: imports a validated key into Meta API.
 - `codexAuth`: writes a validated key into the local Codex `auth.json` when explicitly configured.
+- `asyncQueue`: bounds concurrent message processing so a burst of chat events cannot create unbounded external requests.
+- `keyRegistry`: coalesces in-flight duplicate keys and skips repeated external imports during the configured TTL.
 - `pipeline`: wires the pieces together for one message.
 
 ## Misskey Notes
@@ -46,5 +48,6 @@ Expected behavior:
 - Remote Misskey and validation endpoints must use HTTPS. Loopback HTTP is allowed for local Misskey or Meta API development.
 - Saved output files are written with restrictive file permissions where the platform supports POSIX modes.
 - Codex auth updates are disabled unless `codexAuth` is configured, and writes are atomic.
+- Validation, Meta API, and probe requests use abort timeouts to avoid indefinite hangs.
 - Meta API authentication uses the same bearer token style as other Meta API management calls.
 - Local config examples use placeholders only.

@@ -5,6 +5,19 @@ import { buildOpenAiCompatibleUrl, validateOpenAiCompatibleKey } from './keyVali
 import { buildStreamingUrl } from './misskeyStream.js';
 import { assertHttpsOrLoopbackUrl } from './safeUrl.js';
 import { resolveCodexAuthPath } from './codexAuth.js';
+import { createTimeoutSignal, mergeSignals } from './timeout.js';
+
+async function fetchWithTimeout(fetchImpl, url, init = {}, timeoutMs = 15000, label = 'probe') {
+  const timeout = createTimeoutSignal(timeoutMs, label);
+  try {
+    return await fetchImpl(url, {
+      ...init,
+      signal: mergeSignals(init.signal, timeout.signal),
+    });
+  } finally {
+    timeout.clear();
+  }
+}
 
 async function readJsonResponse(response) {
   const text = await response.text();
@@ -22,11 +35,12 @@ function result(name, ok, details = {}) {
 export async function probeMisskey(config, fetchImpl = globalThis.fetch) {
   const misskey = config.misskey || {};
   const baseUrl = assertHttpsOrLoopbackUrl(misskey.baseUrl, 'misskey.baseUrl');
-  const identityResponse = await fetchImpl(new URL('/api/i', baseUrl), {
+  const probeTimeoutMs = misskey.probeTimeoutMs || 15000;
+  const identityResponse = await fetchWithTimeout(fetchImpl, new URL('/api/i', baseUrl), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ i: misskey.token }),
-  });
+  }, probeTimeoutMs, 'Misskey identity probe');
   const identity = await readJsonResponse(identityResponse);
   if (!identityResponse.ok) {
     return result('misskey', false, { status: identityResponse.status, message: identity.error?.message || identity.raw || 'identity check failed' });
@@ -35,11 +49,11 @@ export async function probeMisskey(config, fetchImpl = globalThis.fetch) {
   const roomIds = config.match?.roomIds || [];
   const roomChecks = [];
   for (const roomId of roomIds.slice(0, 5)) {
-    const roomResponse = await fetchImpl(new URL('/api/chat/rooms/show', baseUrl), {
+    const roomResponse = await fetchWithTimeout(fetchImpl, new URL('/api/chat/rooms/show', baseUrl), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ i: misskey.token, roomId }),
-    });
+    }, probeTimeoutMs, 'Misskey room probe');
     const room = await readJsonResponse(roomResponse);
     roomChecks.push({
       roomId,
@@ -75,9 +89,9 @@ export async function probeValidation(config, fetchImpl = globalThis.fetch) {
 export async function probeMetapi(config, fetchImpl = globalThis.fetch) {
   const metapi = config.metapi || {};
   const baseUrl = assertHttpsOrLoopbackUrl(metapi.baseUrl, 'metapi.baseUrl');
-  const response = await fetchImpl(new URL('/api/downstream-keys', baseUrl), {
+  const response = await fetchWithTimeout(fetchImpl, new URL('/api/downstream-keys', baseUrl), {
     headers: { authorization: `Bearer ${metapi.token}` },
-  });
+  }, metapi.probeTimeoutMs || metapi.timeoutMs || 15000, 'Meta API probe');
   const body = await readJsonResponse(response);
   return result('metapi', response.ok && body.success !== false, {
     status: response.status,

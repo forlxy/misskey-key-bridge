@@ -1,4 +1,5 @@
 import { assertHttpsOrLoopbackUrl } from './safeUrl.js';
+import { createTimeoutSignal, mergeSignals } from './timeout.js';
 
 export async function importDownstreamKey(key, metapi, fetchImpl = globalThis.fetch) {
   if (!key) throw new Error('key is required');
@@ -16,17 +17,23 @@ export async function importDownstreamKey(key, metapi, fetchImpl = globalThis.fe
   if (metapi.enabled === false) {
     payload.enabled = false;
   }
-  const response = await fetchImpl(new URL('/api/downstream-keys/import', baseUrl), {
-    method: 'POST',
-    headers: {
-      authorization: `Bearer ${metapi.token}`,
-      'content-type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  });
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok || body.success === false) {
-    throw new Error(body.message || `Meta API import failed with HTTP ${response.status}`);
+  const timeout = createTimeoutSignal(metapi.timeoutMs || 15000, 'Meta API import');
+  try {
+    const response = await fetchImpl(new URL('/api/downstream-keys/import', baseUrl), {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${metapi.token}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+      signal: mergeSignals(metapi.signal, timeout.signal),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok || body.success === false) {
+      throw new Error(body.message || `Meta API import failed with HTTP ${response.status}`);
+    }
+    return body;
+  } finally {
+    timeout.clear();
   }
-  return body;
 }

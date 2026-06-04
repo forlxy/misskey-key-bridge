@@ -29,6 +29,7 @@ test('runs real probe checks with injected transport', async () => {
     fetch: async (url, init = {}) => {
       calls.push({ url: String(url), init });
       if (String(url).endsWith('/api/i')) {
+        assert.equal(init.signal instanceof AbortSignal, true);
         return new Response(JSON.stringify({ id: 'u1', username: 'alice' }), { status: 200 });
       }
       if (String(url).endsWith('/api/chat/rooms/show')) {
