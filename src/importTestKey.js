@@ -2,6 +2,7 @@ import { updateCodexAuthKey } from './codexAuth.js';
 import { maskKey } from './keyExtractor.js';
 import { validateOpenAiCompatibleKey } from './keyValidator.js';
 import { importDownstreamKey } from './metapiClient.js';
+import { probeMetapi } from './realProbe.js';
 
 function summarizeImportResult(result) {
   return {
@@ -25,6 +26,19 @@ export async function importConfiguredTestKey(config, deps = {}) {
   const validateKey = deps.validateKey || validateOpenAiCompatibleKey;
   const importKey = deps.importKey || importDownstreamKey;
   const updateAuth = deps.updateCodexAuthKey || updateCodexAuthKey;
+  const metapiPreflight = deps.probeMetapi || probeMetapi;
+  if (config.metapi?.preflightBeforeImport !== false) {
+    const metapi = await metapiPreflight(config, deps.fetch);
+    if (!metapi.ok) {
+      return {
+        ok: false,
+        status: 'metapi_unavailable',
+        keyMasked: maskKey(key),
+        metapi,
+      };
+    }
+  }
+
   const validation = await validateKey(key, config.validation, deps.fetch);
   if (!validation.ok) {
     return {

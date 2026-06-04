@@ -22,6 +22,7 @@ const config = {
 test('validates, imports, and updates codex auth for configured test key', async () => {
   const calls = [];
   const report = await importConfiguredTestKey(config, {
+    probeMetapi: async () => ({ ok: true }),
     validateKey: async (key) => {
       calls.push(['validate', key]);
       return { ok: true, status: 200 };
@@ -55,6 +56,7 @@ test('validates, imports, and updates codex auth for configured test key', async
 test('does not import invalid configured test key', async () => {
   const calls = [];
   const report = await importConfiguredTestKey(config, {
+    probeMetapi: async () => ({ ok: true }),
     validateKey: async (key) => {
       calls.push(['validate', key]);
       return { ok: false, status: 401, message: 'invalid' };
@@ -69,6 +71,7 @@ test('does not import invalid configured test key', async () => {
 
 test('reports Meta API import failure without throwing', async () => {
   const report = await importConfiguredTestKey(config, {
+    probeMetapi: async () => ({ ok: true }),
     validateKey: async () => ({ ok: true, status: 200 }),
     importKey: async () => {
       throw new Error('connect ECONNREFUSED 127.0.0.1:4000');
@@ -83,6 +86,7 @@ test('reports Meta API import failure without throwing', async () => {
 
 test('reports codex auth failure after successful import', async () => {
   const report = await importConfiguredTestKey(config, {
+    probeMetapi: async () => ({ ok: true }),
     validateKey: async () => ({ ok: true, status: 200 }),
     importKey: async () => ({ success: true, action: 'updated', item: { id: 'key-1' } }),
     updateCodexAuthKey: async () => {
@@ -105,4 +109,55 @@ test('reports missing key for import test', async () => {
 
   assert.equal(report.ok, false);
   assert.equal(report.status, 'missing_key');
+});
+
+test('checks Meta API before validating the configured test key', async () => {
+  const calls = [];
+  const report = await importConfiguredTestKey(config, {
+    probeMetapi: async () => {
+      calls.push('metapi');
+      return {
+        name: 'metapi',
+        ok: false,
+        message: 'fetch failed (ECONNREFUSED 127.0.0.1:4000)',
+      };
+    },
+    validateKey: async () => {
+      calls.push('validate');
+      return { ok: true, status: 200 };
+    },
+  });
+
+  assert.equal(report.ok, false);
+  assert.equal(report.status, 'metapi_unavailable');
+  assert.equal(report.metapi.message, 'fetch failed (ECONNREFUSED 127.0.0.1:4000)');
+  assert.deepEqual(calls, ['metapi']);
+});
+
+test('can skip Meta API preflight for compatibility', async () => {
+  const calls = [];
+  const report = await importConfiguredTestKey({
+    ...config,
+    metapi: {
+      ...config.metapi,
+      preflightBeforeImport: false,
+    },
+  }, {
+    probeMetapi: async () => {
+      calls.push('metapi');
+      return { ok: false };
+    },
+    validateKey: async () => {
+      calls.push('validate');
+      return { ok: true, status: 200 };
+    },
+    importKey: async () => {
+      calls.push('import');
+      return { success: true, action: 'updated', item: { id: 'key-1' } };
+    },
+    updateCodexAuthKey: async () => ({ path: 'unused' }),
+  });
+
+  assert.equal(report.ok, true);
+  assert.deepEqual(calls, ['validate', 'import']);
 });

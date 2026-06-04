@@ -55,6 +55,7 @@ Expected behavior:
 - Codex auth updates are disabled unless `codexAuth` is configured, and writes are atomic.
 - Validation, Meta API, and probe requests use abort timeouts to avoid indefinite hangs.
 - Meta API import can retry transient request failures or temporary 408/429/5xx responses with `metapi.importRetries` / `metapi.importRetryMs`; the import endpoint is idempotent, so retrying does not create duplicate keys.
+- The direct import smoke command checks Meta API health before spending a real AI validation request unless `metapi.preflightBeforeImport` is set to `false`.
 - Meta API probe checks `/api/desktop/health` before protected routes and can retry briefly with `metapi.probeRetries` / `metapi.probeRetryMs` while a local service starts.
 - Meta API authentication uses the same bearer token style as other Meta API management calls.
 - The runtime event queue can reject stale queued messages with `runtime.eventQueue.waitTimeoutMs`, which keeps recovery from processing an old backlog after a slow external dependency.

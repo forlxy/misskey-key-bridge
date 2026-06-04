@@ -5,14 +5,14 @@
 - Monitor configured Misskey chat room messages from both live streaming and one-shot room timeline scans.
 - Match the configured sender and `sk-` content rule without logging full keys.
 - Save matched content locally, validate keys through OpenAI-compatible Responses, import valid keys into Meta API, and update configured Codex auth.
-- Bound runtime concurrency, stale queued events, duplicate successful key imports, idempotent Meta API import retries, and external request timeouts.
+- Bound runtime concurrency, stale queued events, duplicate successful key imports, Meta API preflight, idempotent Meta API import retries, and external request timeouts.
 
 ## Verification
 
-- `npm test`: 64 passed, 1 skipped on Windows ACL mode checks.
+- `npm test`: 66 passed, 1 skipped on Windows ACL mode checks.
 - `npm run scan -- config.local.json 5`: scanned 5 real room messages, all unmatched.
 - Real AI Responses check: `https://ai2.hhhl.cc/v1/responses` returned HTTP 200 with model `gpt-5.5`.
-- `npm run import-test -- config.local.json`: real AI validation passed, then reported `ECONNREFUSED 127.0.0.1:4000` in structured JSON because the local Meta API service is not listening.
+- `npm run import-test -- config.local.json`: stopped at Meta API preflight and reported `ECONNREFUSED 127.0.0.1:4000` in structured JSON because the local Meta API service is not listening.
 - Current bridge probe passes Misskey, history, AI Responses, and Codex auth. Meta API is not currently verified because `http://127.0.0.1:4000/api/desktop/health` is not reachable on this machine.
 
 ## Known Operational Notes
