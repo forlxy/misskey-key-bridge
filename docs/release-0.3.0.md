@@ -5,18 +5,18 @@
 - Monitor configured Misskey chat room messages from both live streaming and one-shot room timeline scans.
 - Match the configured sender and `sk-` content rule without logging full keys.
 - Save matched content locally, validate keys through OpenAI-compatible Responses, import valid keys into Meta API, and update configured Codex auth.
-- Bound runtime concurrency, stale queued events, duplicate successful key imports, recovery-sensitive cached and coalesced runtime Meta API preflight, idempotent Meta API import retries, startup config validation, pre-child real verification config validation in both in-process and subprocess check modes, token-safe stream status logs, concurrent Misskey probe sub-checks, overlapped real verification startup checks, same-run validation reuse in real verification, protected Meta API probe retries, concise fatal CLI errors, probe/import/scan timing, release gate automation, unref'ed cleanup timers, and external request timeouts.
+- Bound runtime concurrency, stale queued events, duplicate successful key imports, recovery-sensitive cached and coalesced runtime Meta API preflight, idempotent Meta API import retries, startup config validation, pre-child real verification config validation in both in-process and subprocess check modes, token-safe stream status logs, current-socket guarded stream callbacks, reusable stream instance restarts, concurrent Misskey probe sub-checks, overlapped real verification startup checks, same-run validation reuse in real verification, protected Meta API probe retries, concise fatal CLI errors, probe/import/scan timing, release gate automation, unref'ed cleanup timers, and external request timeouts.
 
 ## Verification
 
-- `npm run verify:release:real -- config.local.json 180000 5` passed the release gate: script syntax, 87 passed / 1 skipped unit tests, bridge-managed real verification, and `git diff --check`.
-- After adding the publish gate, `npm test` passed with 88 passed / 1 skipped unit tests.
-- The real verification completed in 132055ms, made the temporary Meta API route healthy through HTTP polling in 117125ms, and overlapped independent checks while Meta API booted.
-- The latest child startup `listen:end` was 92740ms with migration skipped from the cached template, and the report kept that listen hint separate from final HTTP health readiness.
+- `npm run verify:release:real -- config.local.json 180000 5` passed the release gate: script syntax, 90 passed / 1 skipped unit tests, bridge-managed real verification, and `git diff --check`.
+- After the stream lifecycle hardening, `npm test` passed with 90 passed / 1 skipped unit tests. Stream lifecycle tests cover stop/start reuse and stale socket close events.
+- The real verification completed in 153297ms, made the temporary Meta API route healthy through HTTP polling in 147420ms, and overlapped independent checks while Meta API booted.
+- The latest child startup `listen:end` was 108121ms with migration skipped from the cached template, and the report kept that listen hint separate from final HTTP health readiness.
 - The probe leg started from the `stdout-listen` hint, checked the protected downstream-key list with `downstreamAttempts=1`, and finished successfully before the immediate import-test reused the same preflight cache.
-- Real AI Responses validation returned HTTP 200 through `https://ai2.hhhl.cc/v1/responses` with model `gpt-5.5`; this probe leg took 2277ms.
-- The latest bridge-managed scan read 5 real room messages in 763ms, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1.
-- `import-test` itself took 13ms internally with 0ms Meta API preflight from the shared cache, 0ms reused AI validation, 10ms import, and 3ms Codex auth update.
+- Real AI Responses validation returned HTTP 200 through `https://ai2.hhhl.cc/v1/responses` with model `gpt-5.5`; this probe leg took 1929ms.
+- The latest bridge-managed scan read 5 real room messages in 738ms, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1.
+- `import-test` itself took 11ms internally with 0ms Meta API preflight from the shared cache, 0ms reused AI validation, 8ms import, and 3ms Codex auth update.
 
 ## Known Operational Notes
 

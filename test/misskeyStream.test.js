@@ -140,6 +140,59 @@ test('backs off reconnect attempts with a bounded delay', () => {
   ]);
 });
 
+test('can restart the same stream instance after stop', () => {
+  FakeWebSocket.instances = [];
+  const statuses = [];
+  const stream = new MisskeyStream({
+    baseUrl: 'https://misskey.example',
+    token: 'token',
+    channels: [],
+  }, async () => {}, {
+    WebSocketImpl: FakeWebSocket,
+    shouldReconnect: true,
+    onStatus: (event) => statuses.push(event),
+  });
+
+  const firstSocket = stream.start();
+  stream.stop();
+  const secondSocket = stream.start();
+  secondSocket.emit('close');
+
+  assert.equal(FakeWebSocket.instances.length, 2);
+  assert.notEqual(firstSocket, secondSocket);
+  assert.deepEqual(statuses.filter((event) => event.status === 'reconnecting'), [
+    { status: 'reconnecting', delayMs: 3000, attempt: 1 },
+  ]);
+});
+
+test('ignores stale socket close events after a newer socket starts', () => {
+  FakeWebSocket.instances = [];
+  const delays = [];
+  const statuses = [];
+  const stream = new MisskeyStream({
+    baseUrl: 'https://misskey.example',
+    token: 'token',
+    channels: [],
+    reconnectMs: 100,
+    reconnectJitterRatio: 0,
+  }, async () => {}, {
+    WebSocketImpl: FakeWebSocket,
+    setTimeout: (handler, delay) => {
+      delays.push(delay);
+      return { handler };
+    },
+    clearTimeout: () => {},
+    onStatus: (event) => statuses.push(event),
+  });
+
+  const firstSocket = stream.start();
+  stream.start();
+  firstSocket.emit('close');
+
+  assert.deepEqual(delays, []);
+  assert.equal(statuses.some((event) => event.status === 'reconnecting'), false);
+});
+
 test('starts optional websocket heartbeat after subscribe', () => {
   FakeWebSocket.instances = [];
   const intervalHandlers = [];

@@ -42,6 +42,7 @@ export class MisskeyStream {
   start() {
     if (!this.WebSocketImpl) throw new Error('WebSocket is not available in this Node runtime');
     const url = buildStreamingUrl(this.config.baseUrl, this.config.token);
+    this.closed = false;
     this.clearReconnectTimer();
     this.stopHeartbeat();
     this.onStatus({
@@ -49,8 +50,10 @@ export class MisskeyStream {
       host: url.host,
       channels: (this.config.channels || []).length,
     });
-    this.socket = new this.WebSocketImpl(url);
-    this.socket.addEventListener('open', () => {
+    const socket = new this.WebSocketImpl(url);
+    this.socket = socket;
+    socket.addEventListener('open', () => {
+      if (socket !== this.socket || this.closed) return;
       this.reconnectAttempts = 0;
       this.subscribe();
       this.startHeartbeat();
@@ -60,10 +63,12 @@ export class MisskeyStream {
         channels: (this.config.channels || []).length,
       });
     });
-    this.socket.addEventListener('message', (event) => {
+    socket.addEventListener('message', (event) => {
+      if (socket !== this.socket || this.closed) return;
       this.handleMessage(event).catch((error) => this.onError(error));
     });
-    this.socket.addEventListener('close', () => {
+    socket.addEventListener('close', () => {
+      if (socket !== this.socket) return;
       this.stopHeartbeat();
       this.onStatus({
         status: 'closed',
@@ -71,10 +76,11 @@ export class MisskeyStream {
       });
       this.scheduleReconnect();
     });
-    this.socket.addEventListener('error', (event) => {
+    socket.addEventListener('error', (event) => {
+      if (socket !== this.socket || this.closed) return;
       this.onError(event?.error || event);
     });
-    return this.socket;
+    return socket;
   }
 
   stop() {
