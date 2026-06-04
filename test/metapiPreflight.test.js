@@ -31,6 +31,14 @@ test('caches Meta API preflight results for the configured ttl', async () => {
   assert.equal(third.cached, false);
   assert.equal(third.message, 'down-2');
   assert.equal(calls, 2);
+  assert.deepEqual(preflight.stats(), {
+    checks: 2,
+    cacheHits: 1,
+    inFlightHits: 0,
+    cached: true,
+    inFlight: false,
+    cacheTtlMs: 100,
+  });
 });
 
 test('can disable Meta API preflight caching with zero ttl', async () => {
@@ -52,4 +60,36 @@ test('can disable Meta API preflight caching with zero ttl', async () => {
   await preflight();
 
   assert.equal(calls, 2);
+});
+
+test('coalesces concurrent Meta API preflight checks', async () => {
+  let calls = 0;
+  let releaseProbe;
+  const probeStarted = new Promise((resolve) => {
+    releaseProbe = resolve;
+  });
+  const preflight = createMetapiPreflight({
+    metapi: {
+      baseUrl: 'http://127.0.0.1:4000',
+      token: 'token',
+      preflightCacheMs: 1000,
+    },
+  }, {
+    probeMetapi: async () => {
+      calls += 1;
+      await probeStarted;
+      return { ok: false, message: 'down' };
+    },
+  });
+
+  const first = preflight();
+  const second = preflight();
+  releaseProbe();
+  const results = await Promise.all([first, second]);
+
+  assert.equal(calls, 1);
+  assert.equal(results[0].coalesced, false);
+  assert.equal(results[1].coalesced, true);
+  assert.equal(results[1].message, 'down');
+  assert.equal(preflight.stats().inFlightHits, 1);
 });

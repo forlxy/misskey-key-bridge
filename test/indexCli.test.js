@@ -43,3 +43,48 @@ test('index config failures print a concise fatal message', async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('index scan prints queue and Meta API preflight stats', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-index-scan-'));
+  const configPath = join(dir, 'scan.json');
+  await writeFile(configPath, JSON.stringify({
+    misskey: {
+      baseUrl: 'http://127.0.0.1:1',
+      token: 'token',
+      historyTimeoutMs: 10,
+    },
+    match: {
+      roomIds: [],
+    },
+    output: {
+      path: join(dir, 'out.txt'),
+    },
+    validation: {
+      baseUrl: 'https://api.example/v1',
+    },
+    metapi: {
+      baseUrl: 'http://127.0.0.1:4000',
+      token: 'token',
+    },
+  }), 'utf8');
+
+  try {
+    const result = await execNode(['src/index.js', '--scan-once', configPath]);
+    const body = JSON.parse(result.stdout);
+
+    assert.equal(result.code, 0);
+    assert.equal(body.scanned, 0);
+    assert.deepEqual(body.counts, {});
+    assert.equal(typeof body.queue.dropped, 'number');
+    assert.deepEqual(body.metapiPreflight, {
+      checks: 0,
+      cacheHits: 0,
+      inFlightHits: 0,
+      cached: false,
+      inFlight: false,
+      cacheTtlMs: 30000,
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

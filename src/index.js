@@ -83,6 +83,7 @@ async function main() {
       counts,
       durationMs: Math.max(0, Date.now() - startedAt),
       queue: eventQueue.stats(),
+      metapiPreflight: metapiPreflight.stats(),
     }, null, 2));
     return 0;
   }
