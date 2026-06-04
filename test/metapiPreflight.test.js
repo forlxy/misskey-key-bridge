@@ -10,6 +10,7 @@ test('caches Meta API preflight results for the configured ttl', async () => {
       baseUrl: 'http://127.0.0.1:4000',
       token: 'token',
       preflightCacheMs: 100,
+      preflightFailureCacheMs: 100,
     },
   }, {
     now: () => clock,
@@ -38,6 +39,7 @@ test('caches Meta API preflight results for the configured ttl', async () => {
     cached: true,
     inFlight: false,
     cacheTtlMs: 100,
+    failureCacheTtlMs: 100,
   });
 });
 
@@ -59,6 +61,38 @@ test('can disable Meta API preflight caching with zero ttl', async () => {
   await preflight();
   await preflight();
 
+  assert.equal(calls, 2);
+});
+
+test('uses a shorter cache ttl for failed Meta API preflights by default', async () => {
+  let clock = 1000;
+  let calls = 0;
+  const reports = [
+    { ok: false, message: 'down' },
+    { ok: true },
+  ];
+  const preflight = createMetapiPreflight({
+    metapi: {
+      baseUrl: 'http://127.0.0.1:4000',
+      token: 'token',
+      preflightCacheMs: 30000,
+    },
+  }, {
+    now: () => clock,
+    probeMetapi: async () => reports[calls++] || { ok: true },
+  });
+
+  const first = await preflight();
+  clock += 4999;
+  const cachedFailure = await preflight();
+  clock += 2;
+  const recovered = await preflight();
+
+  assert.equal(first.ok, false);
+  assert.equal(first.cacheTtlMs, 5000);
+  assert.equal(cachedFailure.cached, true);
+  assert.equal(recovered.ok, true);
+  assert.equal(recovered.cacheTtlMs, 30000);
   assert.equal(calls, 2);
 });
 

@@ -83,6 +83,7 @@ test('index scan prints queue and Meta API preflight stats', async () => {
       cached: false,
       inFlight: false,
       cacheTtlMs: 30000,
+      failureCacheTtlMs: 5000,
     });
   } finally {
     await rm(dir, { recursive: true, force: true });

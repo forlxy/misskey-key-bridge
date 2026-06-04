@@ -79,8 +79,8 @@ test('rejects invalid endpoint, output mode, regex, and numeric config', () => {
     validation: { ...baseConfig.validation, endpoint: 'completions' },
     match: { contentRegex: '[' },
     key: { extractRegex: '(' },
-    metapi: { ...baseConfig.metapi, importRetries: -1, preflightCacheMs: -1 },
-  }), /validation\.endpoint.*output\.mode.*match\.contentRegex.*key\.extractRegex.*metapi\.importRetries.*metapi\.preflightCacheMs/s);
+    metapi: { ...baseConfig.metapi, importRetries: -1, preflightCacheMs: -1, preflightFailureCacheMs: -1 },
+  }), /validation\.endpoint.*output\.mode.*match\.contentRegex.*key\.extractRegex.*metapi\.importRetries.*metapi\.preflightCacheMs.*metapi\.preflightFailureCacheMs/s);
 });
 
 test('reports all missing required config fields together', () => {
