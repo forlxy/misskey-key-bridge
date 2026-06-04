@@ -1,5 +1,7 @@
 # Release 0.2.0
 
+Superseded locally by `docs/release-0.3.0.md`. The `v0.2.0` tag is kept as historical release evidence.
+
 ## Scope
 
 - Monitor configured Misskey chat room messages from both live streaming and one-shot room timeline scans.

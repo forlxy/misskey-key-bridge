@@ -1,0 +1,26 @@
+# Release 0.3.0
+
+## Scope
+
+- Monitor configured Misskey chat room messages from both live streaming and one-shot room timeline scans.
+- Match the configured sender and `sk-` content rule without logging full keys.
+- Save matched content locally, validate keys through OpenAI-compatible Responses, import valid keys into Meta API, and update configured Codex auth.
+- Bound runtime concurrency, stale queued events, duplicate successful key imports, recovery-sensitive cached and coalesced runtime Meta API preflight, idempotent Meta API import retries, startup config validation, pre-child real verification config validation in both in-process and subprocess check modes, token-safe stream status logs, concurrent Misskey probe sub-checks, overlapped real verification startup checks, same-run validation reuse in real verification, protected Meta API probe retries, concise fatal CLI errors, probe/import/scan timing, release gate automation, unref'ed cleanup timers, and external request timeouts.
+
+## Verification
+
+- `npm run verify:release:real -- config.local.json 180000 5` passed the release gate: script syntax, 87 passed / 1 skipped unit tests, bridge-managed real verification, and `git diff --check`.
+- The real verification completed in 132055ms, made the temporary Meta API route healthy through HTTP polling in 117125ms, and overlapped independent checks while Meta API booted.
+- The latest child startup `listen:end` was 92740ms with migration skipped from the cached template, and the report kept that listen hint separate from final HTTP health readiness.
+- The probe leg started from the `stdout-listen` hint, checked the protected downstream-key list with `downstreamAttempts=1`, and finished successfully before the immediate import-test reused the same preflight cache.
+- Real AI Responses validation returned HTTP 200 through `https://ai2.hhhl.cc/v1/responses` with model `gpt-5.5`; this probe leg took 2277ms.
+- The latest bridge-managed scan read 5 real room messages in 763ms, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1.
+- `import-test` itself took 13ms internally with 0ms Meta API preflight from the shared cache, 0ms reused AI validation, 10ms import, and 3ms Codex auth update.
+
+## Known Operational Notes
+
+- `config.local.json` contains local secrets and is intentionally ignored by git.
+- A running Meta API service is required for normal `npm start` imports when using the default local config.
+- The bridge-managed real verification path is the preferred local release gate when the normal local Meta API at `127.0.0.1:4000` is not listening.
+- Full sibling `metapi` runtime startup is still the dominant cost on this machine. The bridge runner narrows the route surface, skips repeated migrations when `.real-verify/metapi-empty-template.sqlite` exists, records the child `listen:end` hint, can begin protected-route checks from that hint, still waits for HTTP health for final readiness evidence, and reuses one Meta API preflight cache across probe/import/scan.
+- This repository has no remote configured yet, so push/release publication is unavailable until a private remote is added.
