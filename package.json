@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node src/index.js",
+    "probe": "node src/index.js --probe",
     "test": "node --test \"test/**/*.test.js\""
   }
 }

@@ -1,9 +1,19 @@
 import { assertConfig, loadConfig } from './config.js';
 import { MisskeyStream } from './misskeyStream.js';
 import { handleMisskeyEvent } from './pipeline.js';
+import { runRealProbe } from './realProbe.js';
 
-const config = await loadConfig(process.argv[2]);
+const args = process.argv.slice(2);
+const probe = args.includes('--probe');
+const configPath = args.find((arg) => arg !== '--probe');
+const config = await loadConfig(configPath);
 assertConfig(config);
+
+if (probe) {
+  const report = await runRealProbe(config);
+  console.log(JSON.stringify(report, null, 2));
+  process.exit(report.ok ? 0 : 1);
+}
 
 const stream = new MisskeyStream(config.misskey, async (event) => {
   const result = await handleMisskeyEvent(event, config);

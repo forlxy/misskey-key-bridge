@@ -1,0 +1,119 @@
+import { access, constants } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { maskKey } from './keyExtractor.js';
+import { buildOpenAiCompatibleUrl, validateOpenAiCompatibleKey } from './keyValidator.js';
+import { buildStreamingUrl } from './misskeyStream.js';
+import { assertHttpsOrLoopbackUrl } from './safeUrl.js';
+import { resolveCodexAuthPath } from './codexAuth.js';
+
+async function readJsonResponse(response) {
+  const text = await response.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { raw: text.slice(0, 300) };
+  }
+}
+
+function result(name, ok, details = {}) {
+  return { name, ok, ...details };
+}
+
+export async function probeMisskey(config, fetchImpl = globalThis.fetch) {
+  const misskey = config.misskey || {};
+  const baseUrl = assertHttpsOrLoopbackUrl(misskey.baseUrl, 'misskey.baseUrl');
+  const identityResponse = await fetchImpl(new URL('/api/i', baseUrl), {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ i: misskey.token }),
+  });
+  const identity = await readJsonResponse(identityResponse);
+  if (!identityResponse.ok) {
+    return result('misskey', false, { status: identityResponse.status, message: identity.error?.message || identity.raw || 'identity check failed' });
+  }
+
+  const roomIds = config.match?.roomIds || [];
+  const roomChecks = [];
+  for (const roomId of roomIds.slice(0, 5)) {
+    const roomResponse = await fetchImpl(new URL('/api/chat/rooms/show', baseUrl), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ i: misskey.token, roomId }),
+    });
+    const room = await readJsonResponse(roomResponse);
+    roomChecks.push({
+      roomId,
+      ok: roomResponse.ok,
+      status: roomResponse.status,
+      isJoined: room.isJoined,
+      namePresent: typeof room.name === 'string' && room.name.length > 0,
+    });
+  }
+
+  return result('misskey', true, {
+    user: identity.username || identity.id || 'unknown',
+    streamHost: buildStreamingUrl(misskey.baseUrl, 'redacted').host,
+    roomChecks,
+  });
+}
+
+export async function probeValidation(config, fetchImpl = globalThis.fetch) {
+  const validation = config.validation || {};
+  const key = validation.testKey || process.env.OPENAI_API_KEY;
+  if (!key) {
+    return result('validation', false, { message: 'OPENAI_API_KEY or validation.testKey is required for a real probe' });
+  }
+  const validationResult = await validateOpenAiCompatibleKey(key, validation, fetchImpl);
+  return result('validation', validationResult.ok, {
+    status: validationResult.status,
+    endpoint: String(buildOpenAiCompatibleUrl(validation.baseUrl, validation.endpoint)),
+    keyMasked: maskKey(key),
+    message: validationResult.message,
+  });
+}
+
+export async function probeMetapi(config, fetchImpl = globalThis.fetch) {
+  const metapi = config.metapi || {};
+  const baseUrl = assertHttpsOrLoopbackUrl(metapi.baseUrl, 'metapi.baseUrl');
+  const response = await fetchImpl(new URL('/api/downstream-keys', baseUrl), {
+    headers: { authorization: `Bearer ${metapi.token}` },
+  });
+  const body = await readJsonResponse(response);
+  return result('metapi', response.ok && body.success !== false, {
+    status: response.status,
+    itemCount: Array.isArray(body.items) ? body.items.length : undefined,
+    message: body.message || body.raw,
+  });
+}
+
+export async function probeCodexAuth(config) {
+  if (!config.codexAuth) return result('codexAuth', false, { message: 'codexAuth is not configured' });
+  const path = resolveCodexAuthPath(config.codexAuth);
+  try {
+    await access(dirname(path), constants.W_OK);
+    return result('codexAuth', true, { path });
+  } catch (error) {
+    return result('codexAuth', false, { path, message: error?.message || 'auth directory is not writable' });
+  }
+}
+
+export async function runRealProbe(config, deps = {}) {
+  const fetchImpl = deps.fetch || globalThis.fetch;
+  const checks = [];
+  for (const [name, check] of [
+    ['misskey', () => probeMisskey(config, fetchImpl)],
+    ['validation', () => probeValidation(config, fetchImpl)],
+    ['metapi', () => probeMetapi(config, fetchImpl)],
+    ['codexAuth', () => probeCodexAuth(config)],
+  ]) {
+    try {
+      checks.push(await check());
+    } catch (error) {
+      checks.push(result(name, false, { message: error?.message || String(error) }));
+    }
+  }
+  return {
+    ok: checks.every((check) => check.ok),
+    checks,
+  };
+}
