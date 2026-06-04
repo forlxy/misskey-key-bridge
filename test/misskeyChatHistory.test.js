@@ -1,0 +1,51 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { fetchRoomTimeline, scanConfiguredRooms, timelineMessageToEvent } from '../src/misskeyChatHistory.js';
+
+test('fetches Misskey chat room timeline with bounded limit', async () => {
+  const calls = [];
+  const messages = await fetchRoomTimeline({
+    baseUrl: 'https://misskey.example',
+    token: 'token',
+  }, 'room-1', { limit: 500 }, async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(init.body), signal: init.signal });
+    return new Response(JSON.stringify([{ id: 'm1', text: 'hello' }]), { status: 200 });
+  });
+
+  assert.deepEqual(messages, [{ id: 'm1', text: 'hello' }]);
+  assert.equal(calls[0].url, 'https://misskey.example/api/chat/messages/room-timeline');
+  assert.equal(calls[0].body.roomId, 'room-1');
+  assert.equal(calls[0].body.limit, 100);
+  assert.equal(calls[0].signal instanceof AbortSignal, true);
+});
+
+test('converts timeline message into pipeline event', () => {
+  assert.deepEqual(timelineMessageToEvent({ id: 'm1', text: 'hello' }, 'chatMessage'), {
+    type: 'chatMessage',
+    body: { id: 'm1', text: 'hello' },
+  });
+});
+
+test('scans configured rooms in chronological order', async () => {
+  const seen = [];
+  const results = await scanConfiguredRooms({
+    misskey: {
+      baseUrl: 'https://misskey.example',
+      token: 'token',
+    },
+    match: {
+      roomIds: ['room-1'],
+    },
+  }, async (event, meta) => {
+    seen.push([event.body.id, meta.roomId]);
+    return { status: event.body.id };
+  }, {
+    fetch: async () => new Response(JSON.stringify([
+      { id: 'newest', text: '2' },
+      { id: 'oldest', text: '1' },
+    ]), { status: 200 }),
+  });
+
+  assert.deepEqual(seen, [['oldest', 'room-1'], ['newest', 'room-1']]);
+  assert.deepEqual(results, [{ status: 'oldest' }, { status: 'newest' }]);
+});

@@ -4,10 +4,11 @@ import { handleMisskeyEvent } from './pipeline.js';
 import { runRealProbe } from './realProbe.js';
 import { createKeyRegistry } from './keyRegistry.js';
 import { createAsyncQueue } from './asyncQueue.js';
+import { scanConfiguredRooms } from './misskeyChatHistory.js';
+import { parseCliArgs } from './cliArgs.js';
 
 const args = process.argv.slice(2);
-const probe = args.includes('--probe');
-const configPath = args.find((arg) => arg !== '--probe');
+const { probe, scanOnce, scanLimit, configPath } = parseCliArgs(args);
 const config = await loadConfig(configPath);
 assertConfig(config);
 
@@ -20,7 +21,7 @@ if (probe) {
 const keyRegistry = createKeyRegistry(config.key?.dedupe || {});
 const eventQueue = createAsyncQueue(config.runtime?.eventQueue || {});
 
-const stream = new MisskeyStream(config.misskey, async (event) => {
+async function handleEvent(event) {
   const result = await eventQueue.add(() => handleMisskeyEvent(event, config, { keyRegistry }));
   if (result.status === 'imported') {
     console.log(`imported ${result.keyMasked}`);
@@ -29,6 +30,19 @@ const stream = new MisskeyStream(config.misskey, async (event) => {
   } else if (result.status === 'invalid_key') {
     console.log(`invalid ${result.keyMasked}: ${result.validation?.message || result.validation?.status}`);
   }
-});
+  return result;
+}
+
+if (scanOnce) {
+  const results = await scanConfiguredRooms(config, handleEvent, { limit: scanLimit });
+  const counts = results.reduce((acc, item) => {
+    acc[item.status] = (acc[item.status] || 0) + 1;
+    return acc;
+  }, {});
+  console.log(JSON.stringify({ scanned: results.length, counts }, null, 2));
+  process.exit(0);
+}
+
+const stream = new MisskeyStream(config.misskey, handleEvent);
 
 stream.start();

@@ -9,6 +9,7 @@ Build a lightweight local automation service that monitors Misskey group-like ch
 1. Message monitoring:
    - Connect to Misskey Streaming API with a user token.
    - Subscribe to configurable channels. Default channel is `main`, because Misskey exposes real-time events through `/streaming`.
+   - Support a one-shot room timeline scan for recent real messages so local verification is not limited to waiting for a live event.
    - Accept configurable event names so different Misskey versions or plugins can map group/chat events without code changes.
    - Reconnect after transient connection failures.
 
@@ -63,4 +64,5 @@ Build a lightweight local automation service that monitors Misskey group-like ch
 - A matching valid key updates the configured local Codex auth file.
 - Duplicate imports update the existing Meta API downstream key instead of failing.
 - Repeated key messages do not create unbounded duplicate validation/import requests.
+- A one-shot scan can read recent configured-room history and report status counts without logging message contents.
 - Tests pass locally for the bridge project and the touched Meta API route.

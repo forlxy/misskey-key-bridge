@@ -1,0 +1,66 @@
+import { assertHttpsOrLoopbackUrl } from './safeUrl.js';
+import { createTimeoutSignal, mergeSignals } from './timeout.js';
+
+async function readJson(response) {
+  const text = await response.text();
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new Error(`Misskey history response is not JSON: ${text.slice(0, 120)}`);
+  }
+}
+
+export async function fetchRoomTimeline(misskey, roomId, options = {}, fetchImpl = globalThis.fetch) {
+  if (!roomId) throw new Error('roomId is required');
+  const baseUrl = assertHttpsOrLoopbackUrl(misskey.baseUrl, 'misskey.baseUrl');
+  const timeout = createTimeoutSignal(options.timeoutMs || misskey.historyTimeoutMs || misskey.probeTimeoutMs || 15000, 'Misskey room timeline');
+  try {
+    const response = await fetchImpl(new URL('/api/chat/messages/room-timeline', baseUrl), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        i: misskey.token,
+        roomId,
+        limit: Math.min(100, Math.max(1, Math.trunc(Number(options.limit || 20)))),
+        ...(options.untilId ? { untilId: options.untilId } : {}),
+        ...(options.sinceId ? { sinceId: options.sinceId } : {}),
+      }),
+      signal: mergeSignals(options.signal, timeout.signal),
+    });
+    const body = await readJson(response);
+    if (!response.ok) {
+      throw new Error(body.error?.message || body.message || `Misskey history failed with HTTP ${response.status}`);
+    }
+    return Array.isArray(body) ? body : [];
+  } finally {
+    timeout.clear();
+  }
+}
+
+export function timelineMessageToEvent(message, eventType = 'chatMessage') {
+  return {
+    type: eventType,
+    body: message,
+  };
+}
+
+export async function scanConfiguredRooms(config, handler, options = {}) {
+  const roomIds = Array.isArray(config.match?.roomIds) ? config.match.roomIds : [];
+  const limit = options.limit || config.misskey?.historyLimit || 20;
+  const eventType = options.eventType || config.misskey?.historyEventType || 'chatMessage';
+  const fetchImpl = options.fetch || globalThis.fetch;
+  const results = [];
+  for (const roomId of roomIds) {
+    const messages = await fetchRoomTimeline(config.misskey, roomId, {
+      limit,
+      timeoutMs: options.timeoutMs,
+      untilId: options.untilId,
+      sinceId: options.sinceId,
+      signal: options.signal,
+    }, fetchImpl);
+    for (const message of messages.slice().reverse()) {
+      results.push(await handler(timelineMessageToEvent(message, eventType), { roomId, messageId: message.id }));
+    }
+  }
+  return results;
+}

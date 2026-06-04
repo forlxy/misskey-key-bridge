@@ -6,6 +6,9 @@ import { buildStreamingUrl } from './misskeyStream.js';
 import { assertHttpsOrLoopbackUrl } from './safeUrl.js';
 import { resolveCodexAuthPath } from './codexAuth.js';
 import { createTimeoutSignal, mergeSignals } from './timeout.js';
+import { fetchRoomTimeline, timelineMessageToEvent } from './misskeyChatHistory.js';
+import { normalizeMisskeyEvent } from './message.js';
+import { messageMatches } from './matcher.js';
 
 async function fetchWithTimeout(fetchImpl, url, init = {}, timeoutMs = 15000, label = 'probe') {
   const timeout = createTimeoutSignal(timeoutMs, label);
@@ -64,10 +67,25 @@ export async function probeMisskey(config, fetchImpl = globalThis.fetch) {
     });
   }
 
+  const historyChecks = [];
+  for (const roomId of roomIds.slice(0, 3)) {
+    const messages = await fetchRoomTimeline(misskey, roomId, {
+      limit: Math.min(20, Math.max(1, Number(misskey.historyProbeLimit || 5))),
+      timeoutMs: probeTimeoutMs,
+    }, fetchImpl);
+    let matched = 0;
+    for (const message of messages) {
+      const normalized = normalizeMisskeyEvent(timelineMessageToEvent(message, misskey.historyEventType || 'chatMessage'), config.message || {});
+      if (messageMatches(normalized, config.match || {})) matched += 1;
+    }
+    historyChecks.push({ roomId, fetched: messages.length, matched });
+  }
+
   return result('misskey', true, {
     user: identity.username || identity.id || 'unknown',
     streamHost: buildStreamingUrl(misskey.baseUrl, 'redacted').host,
     roomChecks,
+    historyChecks,
   });
 }
 

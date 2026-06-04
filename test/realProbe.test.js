@@ -35,6 +35,14 @@ test('runs real probe checks with injected transport', async () => {
       if (String(url).endsWith('/api/chat/rooms/show')) {
         return new Response(JSON.stringify({ id: 'room-1', name: 'room', isJoined: true }), { status: 200 });
       }
+      if (String(url).endsWith('/api/chat/messages/room-timeline')) {
+        return new Response(JSON.stringify([{
+          id: 'm1',
+          text: 'sk-valid123',
+          toRoomId: 'room-1',
+          fromUser: { id: 'u1', username: 'alice' },
+        }]), { status: 200 });
+      }
       if (String(url).endsWith('/v1/responses')) {
         return new Response(JSON.stringify({ id: 'resp-1' }), { status: 200 });
       }

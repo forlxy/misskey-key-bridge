@@ -10,7 +10,10 @@
       }
     ],
     "eventTypes": ["messagingMessage", "message", "chatMessage"],
-    "reconnectMs": 3000
+    "reconnectMs": 3000,
+    "historyLimit": 20,
+    "historyProbeLimit": 5,
+    "historyTimeoutMs": 15000
   },
   "match": {
     "roomIds": ["room-id"],
@@ -21,9 +24,9 @@
     "contentRegex": "sk-"
   },
   "message": {
-    "contentPaths": ["body.text", "body.content", "body.message.text", "body.message.content", "text", "content"],
-    "senderPaths": ["body.user", "body.message.user", "user"],
-    "roomIdPaths": ["body.roomId", "body.message.roomId", "body.message.room.id", "body.room.id", "roomId", "room.id"]
+    "contentPaths": ["body.text", "body.content", "body.message.text", "body.message.content", "body.fromMessage.text", "text", "content"],
+    "senderPaths": ["body.user", "body.message.user", "body.fromUser", "body.message.fromUser", "user", "fromUser"],
+    "roomIdPaths": ["body.roomId", "body.toRoomId", "body.message.roomId", "body.message.toRoomId", "body.message.room.id", "body.room.id", "roomId", "toRoomId", "room.id"]
   },
   "output": {
     "path": "./data/latest-key.txt",

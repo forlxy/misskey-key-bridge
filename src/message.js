@@ -5,6 +5,7 @@ const DEFAULT_CONTENT_PATHS = [
   'body.content',
   'body.message.text',
   'body.message.content',
+  'body.fromMessage.text',
   'text',
   'content',
 ];
@@ -12,15 +13,20 @@ const DEFAULT_CONTENT_PATHS = [
 const DEFAULT_SENDER_PATHS = [
   'body.user',
   'body.message.user',
+  'body.fromUser',
   'user',
+  'fromUser',
 ];
 
 const DEFAULT_ROOM_ID_PATHS = [
   'body.roomId',
+  'body.toRoomId',
   'body.message.roomId',
+  'body.message.toRoomId',
   'body.message.room.id',
   'body.room.id',
   'roomId',
+  'toRoomId',
   'room.id',
 ];
 
