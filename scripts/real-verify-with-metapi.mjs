@@ -289,6 +289,7 @@ async function probeMetapiAfterRouteStart(config, fetchImpl, readyPromise) {
     readinessSource: ready.readySource,
     healthVerified: ready.healthVerified,
     readinessWaitMs,
+    ...(ready.listenHintElapsedMs ? { readinessElapsedMs: ready.listenHintElapsedMs } : {}),
     downstreamProbeMs,
   };
 }
@@ -595,7 +596,7 @@ async function main() {
       throw new Error(`${error?.message || String(error)}; pid=${metapi.pid}; port=${port}; stdout=${stdoutPath}; stderr=${stderrPath}`);
     });
     const routeStartPromise = waitForRouteStart(metapi, healthPromise, listenHint.promise);
-    const checksCanOverlapStartup = templateExists && !options.subprocessChecks;
+    const checksCanOverlapStartup = !options.subprocessChecks;
     let checksPromise = checksCanOverlapStartup ? settlePromise(runInProcessChecks(options, env, verifiedConfig, routeStartPromise)) : null;
     const health = await healthPromise;
     if (!existsSync(templateDbPath) && existsSync(metapiDbPath)) {
