@@ -6,22 +6,32 @@ class OpenWebSocket {
   constructor(url) {
     this.url = String(url);
     this.listeners = new Map();
+    this.sent = [];
+    OpenWebSocket.instances.push(this);
     queueMicrotask(() => this.listeners.get('open')?.({}));
   }
 
+  static instances = [];
+
   addEventListener(type, handler) {
     this.listeners.set(type, handler);
+  }
+
+  send(message) {
+    this.sent.push(message);
   }
 
   close() {}
 }
 
 test('runs real probe checks with injected transport', async () => {
+  OpenWebSocket.instances = [];
   const calls = [];
   const report = await runRealProbe({
     misskey: {
       baseUrl: 'https://misskey.example',
       token: 'misskey-token',
+      channels: [{ id: 'main', name: 'main', params: { roomId: 'room-1' } }],
     },
     match: {
       roomIds: ['room-1'],
@@ -76,7 +86,16 @@ test('runs real probe checks with injected transport', async () => {
   assert.deepEqual(report.checks.map((check) => check.name), ['misskey', 'validation', 'metapi', 'codexAuth']);
   assert.equal(report.checks.find((check) => check.name === 'misskey').streamCheck.ok, true);
   assert.equal(report.checks.find((check) => check.name === 'misskey').streamCheck.host, 'misskey.example');
+  assert.equal(report.checks.find((check) => check.name === 'misskey').streamCheck.subscribedChannels, 1);
   assert.equal(JSON.stringify(report.checks.find((check) => check.name === 'misskey').streamCheck).includes('misskey-token'), false);
+  assert.deepEqual(OpenWebSocket.instances.map((socket) => socket.sent.map((message) => JSON.parse(message))), [[{
+    type: 'connect',
+    body: {
+      channel: 'main',
+      id: 'main',
+      params: { roomId: 'room-1' },
+    },
+  }]]);
   assert.equal(report.checks.every((check) => typeof check.durationMs === 'number'), true);
   assert.equal(calls.some((call) => call.url === 'https://api.example/v1/responses'), true);
 });

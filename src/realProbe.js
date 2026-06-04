@@ -2,7 +2,7 @@ import { access, constants } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { maskKey } from './keyExtractor.js';
 import { buildOpenAiCompatibleUrl, validateOpenAiCompatibleKey } from './keyValidator.js';
-import { buildStreamingUrl } from './misskeyStream.js';
+import { buildChannelConnectMessage, buildStreamingUrl } from './misskeyStream.js';
 import { assertHttpsOrLoopbackUrl } from './safeUrl.js';
 import { resolveCodexAuthPath } from './codexAuth.js';
 import { createTimeoutSignal, mergeSignals } from './timeout.js';
@@ -70,7 +70,19 @@ async function probeStreamingConnection(misskey, options = {}) {
 
       try {
         socket = new WebSocketImpl(String(url));
-        socket.addEventListener('open', () => finish({ ok: true }));
+        socket.addEventListener('open', () => {
+          let subscribedChannels = 0;
+          try {
+            for (const channel of misskey.channels || []) {
+              socket.send(JSON.stringify(buildChannelConnectMessage(channel)));
+              subscribedChannels += 1;
+            }
+          } catch (error) {
+            finish({ ok: false, subscribedChannels, message: error?.message || String(error) });
+            return;
+          }
+          finish({ ok: true, subscribedChannels });
+        });
         socket.addEventListener('error', (event) => {
           const error = event?.error || event;
           finish({ ok: false, message: error?.message || String(error) });

@@ -8,6 +8,17 @@ export function buildStreamingUrl(baseUrl, token) {
   return url;
 }
 
+export function buildChannelConnectMessage(channel) {
+  return {
+    type: 'connect',
+    body: {
+      channel: channel.name,
+      id: channel.id,
+      params: channel.params || {},
+    },
+  };
+}
+
 export class MisskeyStream {
   constructor(config, onEvent, options = {}) {
     this.config = config;
@@ -75,14 +86,7 @@ export class MisskeyStream {
 
   subscribe() {
     for (const channel of this.config.channels || []) {
-      this.socket.send(JSON.stringify({
-        type: 'connect',
-        body: {
-          channel: channel.name,
-          id: channel.id,
-          params: channel.params || {},
-        },
-      }));
+      this.socket.send(JSON.stringify(buildChannelConnectMessage(channel)));
     }
   }
 
