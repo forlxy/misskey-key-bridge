@@ -1,6 +1,9 @@
 export function createKeyRegistry(options = {}) {
   const ttlMs = Math.max(0, Number(options.ttlMs ?? 60 * 60 * 1000));
   const maxEntries = Math.max(1, Math.trunc(Number(options.maxEntries ?? 500)));
+  const cacheResult = typeof options.cacheResult === 'function'
+    ? options.cacheResult
+    : (result) => result?.status === 'imported';
   const completed = new Map();
   const pending = new Map();
 
@@ -33,7 +36,7 @@ export function createKeyRegistry(options = {}) {
     const promise = Promise.resolve()
       .then(task)
       .then((result) => {
-        if (ttlMs > 0) {
+        if (ttlMs > 0 && cacheResult(result)) {
           completed.set(key, { result, expiresAt: now() + ttlMs });
           purgeExpired();
         }

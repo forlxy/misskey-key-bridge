@@ -36,3 +36,26 @@ test('rejects when queue is full', async () => {
   assert.deepEqual(drops, ['event queue is full']);
   assert.equal(queue.stats().dropped, 1);
 });
+
+test('rejects work that waits in the queue too long', async () => {
+  const drops = [];
+  const queue = createAsyncQueue({
+    concurrency: 1,
+    maxQueued: 10,
+    waitTimeoutMs: 5,
+    onDrop: (error) => drops.push(error.message),
+  });
+  const release = {};
+  const first = queue.add(() => new Promise((resolve) => {
+    release.resolve = resolve;
+  }));
+  const second = queue.add(async () => 'second');
+
+  await assert.rejects(second, /event queue wait timed out after 5ms/);
+  assert.equal(queue.stats().queued, 0);
+  assert.equal(queue.stats().dropped, 1);
+  assert.deepEqual(drops, ['event queue wait timed out after 5ms']);
+
+  release.resolve('first');
+  assert.equal(await first, 'first');
+});

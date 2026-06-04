@@ -13,7 +13,7 @@
 - `metapiClient`: imports a validated key into Meta API.
 - `codexAuth`: writes a validated key into the local Codex `auth.json` when explicitly configured.
 - `asyncQueue`: bounds concurrent message processing so a burst of chat events cannot create unbounded external requests.
-- `keyRegistry`: coalesces in-flight duplicate keys and skips repeated external imports during the configured TTL.
+- `keyRegistry`: coalesces in-flight duplicate keys and skips repeated successful external imports during the configured TTL.
 - `pipeline`: wires the pieces together for one message.
 
 ## Misskey Notes
@@ -56,4 +56,5 @@ Expected behavior:
 - Validation, Meta API, and probe requests use abort timeouts to avoid indefinite hangs.
 - Meta API probe checks `/api/desktop/health` before protected routes and can retry briefly with `metapi.probeRetries` / `metapi.probeRetryMs` while a local service starts.
 - Meta API authentication uses the same bearer token style as other Meta API management calls.
+- The runtime event queue can reject stale queued messages with `runtime.eventQueue.waitTimeoutMs`, which keeps recovery from processing an old backlog after a slow external dependency.
 - Local config examples use placeholders only.

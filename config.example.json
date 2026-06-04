@@ -73,7 +73,8 @@
   "runtime": {
     "eventQueue": {
       "concurrency": 2,
-      "maxQueued": 100
+      "maxQueued": 100,
+      "waitTimeoutMs": 0
     }
   }
 }
