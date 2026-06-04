@@ -123,12 +123,38 @@ export async function probeValidation(config, fetchImpl = globalThis.fetch) {
 export async function probeMetapi(config, fetchImpl = globalThis.fetch) {
   const metapi = config.metapi || {};
   const baseUrl = assertHttpsOrLoopbackUrl(metapi.baseUrl, 'metapi.baseUrl');
-  const response = await fetchWithTimeout(fetchImpl, new URL('/api/downstream-keys', baseUrl), {
+  const timeoutMs = metapi.probeTimeoutMs || metapi.timeoutMs || 15000;
+  const healthUrl = new URL('/api/desktop/health', baseUrl);
+  let healthResponse;
+  try {
+    healthResponse = await fetchWithTimeout(fetchImpl, healthUrl, {}, timeoutMs, 'Meta API health probe');
+  } catch (error) {
+    return result('metapi', false, {
+      baseUrl: String(baseUrl),
+      healthPath: healthUrl.pathname,
+      message: error?.message || String(error),
+    });
+  }
+  const health = await readJsonResponse(healthResponse);
+  if (!healthResponse.ok) {
+    return result('metapi', false, {
+      baseUrl: String(baseUrl),
+      healthStatus: healthResponse.status,
+      healthPath: healthUrl.pathname,
+      message: health.message || health.raw || 'Meta API health check failed',
+    });
+  }
+
+  const listUrl = new URL('/api/downstream-keys', baseUrl);
+  const response = await fetchWithTimeout(fetchImpl, listUrl, {
     headers: { authorization: `Bearer ${metapi.token}` },
-  }, metapi.probeTimeoutMs || metapi.timeoutMs || 15000, 'Meta API probe');
+  }, timeoutMs, 'Meta API downstream key probe');
   const body = await readJsonResponse(response);
   return result('metapi', response.ok && body.success !== false, {
+    baseUrl: String(baseUrl),
+    healthStatus: healthResponse.status,
     status: response.status,
+    downstreamPath: listUrl.pathname,
     itemCount: Array.isArray(body.items) ? body.items.length : undefined,
     message: body.message || body.raw,
   });

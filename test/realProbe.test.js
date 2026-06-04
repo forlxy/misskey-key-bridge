@@ -46,6 +46,9 @@ test('runs real probe checks with injected transport', async () => {
       if (String(url).endsWith('/v1/responses')) {
         return new Response(JSON.stringify({ id: 'resp-1' }), { status: 200 });
       }
+      if (String(url).endsWith('/api/desktop/health')) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
       if (String(url).endsWith('/api/downstream-keys')) {
         return new Response(JSON.stringify({ success: true, items: [] }), { status: 200 });
       }
@@ -56,4 +59,48 @@ test('runs real probe checks with injected transport', async () => {
   assert.equal(report.ok, true);
   assert.deepEqual(report.checks.map((check) => check.name), ['misskey', 'validation', 'metapi', 'codexAuth']);
   assert.equal(calls.some((call) => call.url === 'https://api.example/v1/responses'), true);
+});
+
+test('reports Meta API health failures before protected route checks', async () => {
+  const calls = [];
+  const report = await runRealProbe({
+    misskey: {
+      baseUrl: 'https://misskey.example',
+      token: 'misskey-token',
+    },
+    match: {
+      roomIds: [],
+    },
+    validation: {
+      baseUrl: 'https://api.example/v1',
+      endpoint: 'responses',
+      model: 'gpt-5.5',
+      testKey: 'sk-valid123',
+    },
+    metapi: {
+      baseUrl: 'http://127.0.0.1:4000',
+      token: 'admin-token',
+    },
+  }, {
+    fetch: async (url) => {
+      calls.push(String(url));
+      if (String(url).endsWith('/api/i')) {
+        return new Response(JSON.stringify({ id: 'u1', username: 'alice' }), { status: 200 });
+      }
+      if (String(url).endsWith('/v1/responses')) {
+        return new Response(JSON.stringify({ id: 'resp-1' }), { status: 200 });
+      }
+      if (String(url).endsWith('/api/desktop/health')) {
+        return new Response(JSON.stringify({ message: 'not ready' }), { status: 503 });
+      }
+      throw new Error(`unexpected URL ${url}`);
+    },
+  });
+
+  const metapi = report.checks.find((check) => check.name === 'metapi');
+  assert.equal(report.ok, false);
+  assert.equal(metapi.ok, false);
+  assert.equal(metapi.healthStatus, 503);
+  assert.equal(metapi.healthPath, '/api/desktop/health');
+  assert.equal(calls.some((url) => url.endsWith('/api/downstream-keys')), false);
 });
