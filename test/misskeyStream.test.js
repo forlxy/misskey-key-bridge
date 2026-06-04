@@ -9,6 +9,7 @@ class FakeWebSocket {
     this.url = String(url);
     this.listeners = new Map();
     this.sent = [];
+    this.closed = false;
     FakeWebSocket.instances.push(this);
   }
 
@@ -24,7 +25,9 @@ class FakeWebSocket {
     return this.listeners.get(type)?.(data);
   }
 
-  close() {}
+  close() {
+    this.closed = true;
+  }
 }
 
 test('builds Misskey streaming websocket URL', () => {
@@ -189,6 +192,7 @@ test('ignores stale socket close events after a newer socket starts', () => {
   stream.start();
   firstSocket.emit('close');
 
+  assert.equal(firstSocket.closed, true);
   assert.deepEqual(delays, []);
   assert.equal(statuses.some((event) => event.status === 'reconnecting'), false);
 });

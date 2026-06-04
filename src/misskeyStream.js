@@ -45,6 +45,15 @@ export class MisskeyStream {
     this.closed = false;
     this.clearReconnectTimer();
     this.stopHeartbeat();
+    const previousSocket = this.socket;
+    if (previousSocket) {
+      this.socket = null;
+      try {
+        previousSocket.close?.();
+      } catch (error) {
+        this.onError(error);
+      }
+    }
     this.onStatus({
       status: 'connecting',
       host: url.host,

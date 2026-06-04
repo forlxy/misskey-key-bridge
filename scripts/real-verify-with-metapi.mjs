@@ -20,7 +20,7 @@ function parseArgs(argv) {
   const options = {
     configPath: 'config.local.json',
     metapiRepo: resolve(repoRoot, '..', 'metapi'),
-    timeoutMs: 180000,
+    timeoutMs: 300000,
     scanLimit: 5,
     fullMetapi: false,
     subprocessChecks: false,

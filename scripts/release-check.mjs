@@ -4,7 +4,7 @@ function parseArgs(argv) {
   const options = {
     real: false,
     configPath: 'config.local.json',
-    timeoutMs: 180000,
+    timeoutMs: 300000,
     scanLimit: 5,
     help: false,
   };
@@ -72,7 +72,9 @@ function printHelp() {
   node scripts/release-check.mjs [--real] [--config config.json] [--timeout-ms ms] [--scan-limit n]
 
 Checks:
+  node --check scripts/release-check.mjs
   node --check scripts/real-verify-with-metapi.mjs
+  node --check scripts/publish-check.mjs
   npm test
   git diff --check
   optional real verification with npm run verify:real
@@ -86,7 +88,9 @@ async function main() {
     return;
   }
 
-  await runStep('script syntax', process.execPath, ['--check', 'scripts/real-verify-with-metapi.mjs']);
+  await runStep('release script syntax', process.execPath, ['--check', 'scripts/release-check.mjs']);
+  await runStep('real verification script syntax', process.execPath, ['--check', 'scripts/real-verify-with-metapi.mjs']);
+  await runStep('publish script syntax', process.execPath, ['--check', 'scripts/publish-check.mjs']);
   await runStep('unit tests', process.execPath, ['--test'], {
     env: { ...process.env, OPENAI_API_KEY: '' },
   });
