@@ -30,7 +30,11 @@
     "mode": "overwrite"
   },
   "key": {
-    "extractRegex": "(sk-[A-Za-z0-9_\\-]{6,})"
+    "extractRegex": "(sk-[A-Za-z0-9_\\-]{6,})",
+    "dedupe": {
+      "ttlMs": 3600000,
+      "maxEntries": 500
+    }
   },
   "validation": {
     "baseUrl": "https://ai2.hhhl.cc/v1",

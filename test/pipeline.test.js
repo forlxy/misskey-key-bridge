@@ -58,6 +58,54 @@ test('ignores matching sender from another room', async () => {
   assert.equal(result.status, 'unmatched');
 });
 
+test('deduplicates repeated key external updates after saving content', async () => {
+  const events = [];
+  const keyRegistry = {
+    calls: 0,
+    async process(key, task) {
+      this.calls += 1;
+      if (this.calls > 1) {
+        return { duplicate: true, result: { status: 'imported', keyMasked: 'sk-v****d123' } };
+      }
+      return { duplicate: false, result: await task() };
+    },
+  };
+
+  for (let i = 0; i < 2; i += 1) {
+    await handleMisskeyEvent({
+      type: 'messagingMessage',
+      body: {
+        text: '/key sk-valid123',
+        roomId: 'room-1',
+        user: { id: 'u1', username: 'alice' },
+      },
+    }, config, {
+      keyRegistry,
+      saveMatchedContent: async (content) => events.push(['save', content]),
+      validateKey: async (key) => {
+        events.push(['validate', key]);
+        return { ok: true, status: 200 };
+      },
+      importKey: async (key) => {
+        events.push(['import', key]);
+        return { success: true };
+      },
+      updateCodexAuthKey: async (key) => {
+        events.push(['codexAuth', key]);
+        return { path: 'unused' };
+      },
+    });
+  }
+
+  assert.deepEqual(events, [
+    ['save', '/key sk-valid123'],
+    ['validate', 'sk-valid123'],
+    ['import', 'sk-valid123'],
+    ['codexAuth', 'sk-valid123'],
+    ['save', '/key sk-valid123'],
+  ]);
+});
+
 test('ignores unrelated event type', async () => {
   const result = await handleMisskeyEvent({ type: 'other', body: {} }, config);
   assert.equal(result.status, 'ignored_event_type');

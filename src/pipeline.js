@@ -21,23 +21,35 @@ export async function handleMisskeyEvent(event, config, deps = {}) {
   const key = extractKey(message.content, config.key?.extractRegex);
   if (!key) return { status: 'saved_no_key' };
 
-  const validation = await (deps.validateKey || validateOpenAiCompatibleKey)(
-    key,
-    config.validation,
-    deps.fetch,
-  );
-  if (!validation.ok) {
-    return { status: 'invalid_key', validation, keyMasked: maskKey(key) };
+  const runExternalUpdate = async () => {
+    const validation = await (deps.validateKey || validateOpenAiCompatibleKey)(
+      key,
+      config.validation,
+      deps.fetch,
+    );
+    if (!validation.ok) {
+      return { status: 'invalid_key', validation, keyMasked: maskKey(key) };
+    }
+
+    const imported = await (deps.importKey || importDownstreamKey)(key, config.metapi, deps.fetch);
+    const codexAuth = config.codexAuth
+      ? await (deps.updateCodexAuthKey || updateCodexAuthKey)(key, config.codexAuth)
+      : { skipped: true };
+    return {
+      status: 'imported',
+      keyMasked: maskKey(key),
+      imported,
+      codexAuth,
+    };
+  };
+
+  if (deps.keyRegistry) {
+    const processed = await deps.keyRegistry.process(key, runExternalUpdate);
+    if (processed.duplicate) {
+      return { ...processed.result, status: 'duplicate_key', keyMasked: maskKey(key) };
+    }
+    return processed.result;
   }
 
-  const imported = await (deps.importKey || importDownstreamKey)(key, config.metapi, deps.fetch);
-  const codexAuth = config.codexAuth
-    ? await (deps.updateCodexAuthKey || updateCodexAuthKey)(key, config.codexAuth)
-    : { skipped: true };
-  return {
-    status: 'imported',
-    keyMasked: maskKey(key),
-    imported,
-    codexAuth,
-  };
+  return await runExternalUpdate();
 }
