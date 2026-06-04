@@ -18,6 +18,9 @@ export function applyEnvOverrides(config) {
   if (process.env.MISSKEY_TOKEN) ensureSection(next, 'misskey').token = process.env.MISSKEY_TOKEN;
   if (process.env.METAPI_BASE_URL) ensureSection(next, 'metapi').baseUrl = process.env.METAPI_BASE_URL;
   if (process.env.METAPI_TOKEN) ensureSection(next, 'metapi').token = process.env.METAPI_TOKEN;
+  if (process.env.METAPI_PROBE_TIMEOUT_MS) ensureSection(next, 'metapi').probeTimeoutMs = Number(process.env.METAPI_PROBE_TIMEOUT_MS);
+  if (process.env.METAPI_PROBE_RETRIES) ensureSection(next, 'metapi').probeRetries = Number(process.env.METAPI_PROBE_RETRIES);
+  if (process.env.METAPI_PROBE_RETRY_MS) ensureSection(next, 'metapi').probeRetryMs = Number(process.env.METAPI_PROBE_RETRY_MS);
   if (process.env.VALIDATION_BASE_URL) ensureSection(next, 'validation').baseUrl = process.env.VALIDATION_BASE_URL;
   if (process.env.VALIDATION_MODEL) ensureSection(next, 'validation').model = process.env.VALIDATION_MODEL;
   if (process.env.VALIDATION_ENDPOINT) ensureSection(next, 'validation').endpoint = process.env.VALIDATION_ENDPOINT;

@@ -46,6 +46,9 @@ test('applies environment overrides even when config sections are absent', () =>
     MISSKEY_TOKEN: 'misskey-token',
     METAPI_BASE_URL: 'http://127.0.0.1:4000',
     METAPI_TOKEN: 'admin-token',
+    METAPI_PROBE_TIMEOUT_MS: '3000',
+    METAPI_PROBE_RETRIES: '12',
+    METAPI_PROBE_RETRY_MS: '1000',
     VALIDATION_BASE_URL: 'https://api.example/v1',
     VALIDATION_MODEL: 'gpt-5.5',
   }, () => applyEnvOverrides({}));
@@ -53,6 +56,9 @@ test('applies environment overrides even when config sections are absent', () =>
   assert.equal(config.misskey.baseUrl, 'https://misskey.example');
   assert.equal(config.misskey.token, 'misskey-token');
   assert.equal(config.metapi.token, 'admin-token');
+  assert.equal(config.metapi.probeTimeoutMs, 3000);
+  assert.equal(config.metapi.probeRetries, 12);
+  assert.equal(config.metapi.probeRetryMs, 1000);
   assert.equal(config.validation.model, 'gpt-5.5');
 });
 
