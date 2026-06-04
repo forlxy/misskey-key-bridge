@@ -30,6 +30,8 @@ For this deployment target, `POST /api/chat/rooms/show` was verified against `ht
 
 The target instance also exposes `POST /api/chat/messages/room-timeline`. Timeline messages use `text`, `fromUser`, and `toRoomId`, so the default normalization paths include those fields. `npm run scan -- config.local.json 5` can scan the latest five real messages and process matches through the same save, validation, Meta API, and Codex auth flow used by streaming events.
 
+`npm run import-test -- config.local.json` is the direct real-import smoke path. It validates `OPENAI_API_KEY` or `validation.testKey`, imports that key into Meta API, and updates Codex auth according to config. It does not wait for a matching Misskey message.
+
 ## Meta API Contract
 
 The bridge calls:
@@ -52,5 +54,6 @@ Expected behavior:
 - Saved output files are written with restrictive file permissions where the platform supports POSIX modes.
 - Codex auth updates are disabled unless `codexAuth` is configured, and writes are atomic.
 - Validation, Meta API, and probe requests use abort timeouts to avoid indefinite hangs.
+- Meta API probe checks `/api/desktop/health` before protected routes and can retry briefly with `metapi.probeRetries` / `metapi.probeRetryMs` while a local service starts.
 - Meta API authentication uses the same bearer token style as other Meta API management calls.
 - Local config examples use placeholders only.

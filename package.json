@@ -10,6 +10,7 @@
   "scripts": {
     "start": "node src/index.js",
     "probe": "node src/index.js --probe",
+    "import-test": "node src/index.js --import-test-key",
     "scan": "node src/index.js --scan-once",
     "test": "node --test"
   }

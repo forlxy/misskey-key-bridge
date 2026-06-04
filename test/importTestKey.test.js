@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { importConfiguredTestKey } from '../src/importTestKey.js';
+
+const config = {
+  validation: {
+    baseUrl: 'https://api.example/v1',
+    endpoint: 'responses',
+    model: 'gpt-5.5',
+    testKey: 'sk-valid123',
+  },
+  metapi: {
+    baseUrl: 'http://127.0.0.1:4000',
+    token: 'admin-token',
+  },
+  codexAuth: {
+    path: 'unused',
+    keyPath: 'OPENAI_API_KEY',
+  },
+};
+
+test('validates, imports, and updates codex auth for configured test key', async () => {
+  const calls = [];
+  const report = await importConfiguredTestKey(config, {
+    validateKey: async (key) => {
+      calls.push(['validate', key]);
+      return { ok: true, status: 200 };
+    },
+    importKey: async (key) => {
+      calls.push(['import', key]);
+      return { success: true, action: 'created', item: { id: 'key-1', key } };
+    },
+    updateCodexAuthKey: async (key) => {
+      calls.push(['codexAuth', key]);
+      return { path: 'unused' };
+    },
+  });
+
+  assert.equal(report.ok, true);
+  assert.equal(report.status, 'imported');
+  assert.equal(report.keyMasked, 'sk-v****d123');
+  assert.deepEqual(report.imported, {
+    success: true,
+    action: 'created',
+    id: 'key-1',
+    message: undefined,
+  });
+  assert.deepEqual(calls, [
+    ['validate', 'sk-valid123'],
+    ['import', 'sk-valid123'],
+    ['codexAuth', 'sk-valid123'],
+  ]);
+});
+
+test('does not import invalid configured test key', async () => {
+  const calls = [];
+  const report = await importConfiguredTestKey(config, {
+    validateKey: async (key) => {
+      calls.push(['validate', key]);
+      return { ok: false, status: 401, message: 'invalid' };
+    },
+    importKey: async (key) => calls.push(['import', key]),
+  });
+
+  assert.equal(report.ok, false);
+  assert.equal(report.status, 'invalid_key');
+  assert.deepEqual(calls, [['validate', 'sk-valid123']]);
+});
+
+test('reports Meta API import failure without throwing', async () => {
+  const report = await importConfiguredTestKey(config, {
+    validateKey: async () => ({ ok: true, status: 200 }),
+    importKey: async () => {
+      throw new Error('connect ECONNREFUSED 127.0.0.1:4000');
+    },
+  });
+
+  assert.equal(report.ok, false);
+  assert.equal(report.status, 'import_failed');
+  assert.equal(report.validation.status, 200);
+  assert.match(report.message, /ECONNREFUSED/);
+});
+
+test('reports codex auth failure after successful import', async () => {
+  const report = await importConfiguredTestKey(config, {
+    validateKey: async () => ({ ok: true, status: 200 }),
+    importKey: async () => ({ success: true, action: 'updated', item: { id: 'key-1' } }),
+    updateCodexAuthKey: async () => {
+      throw new Error('auth path is not writable');
+    },
+  });
+
+  assert.equal(report.ok, false);
+  assert.equal(report.status, 'codex_auth_failed');
+  assert.equal(report.imported.action, 'updated');
+  assert.match(report.message, /not writable/);
+});
+
+test('reports missing key for import test', async () => {
+  const report = await importConfiguredTestKey({
+    validation: {
+      baseUrl: 'https://api.example/v1',
+    },
+  });
+
+  assert.equal(report.ok, false);
+  assert.equal(report.status, 'missing_key');
+});

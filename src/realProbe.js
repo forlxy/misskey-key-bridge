@@ -52,6 +52,27 @@ function result(name, ok, details = {}) {
   return { name, ok, ...details };
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, Math.max(0, Number(ms || 0))));
+}
+
+async function fetchHealthWithRetry(fetchImpl, url, timeoutMs, retries, retryMs) {
+  let lastError;
+  let lastResponse;
+  const attempts = Math.max(1, Math.trunc(Number(retries || 0)) + 1);
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      lastResponse = await fetchWithTimeout(fetchImpl, url, {}, timeoutMs, 'Meta API health probe');
+      if (lastResponse.ok || attempt === attempts) return { response: lastResponse, attempts: attempt };
+    } catch (error) {
+      lastError = error;
+      if (attempt === attempts) return { error, attempts: attempt };
+    }
+    await sleep(retryMs);
+  }
+  return { response: lastResponse, error: lastError, attempts };
+}
+
 export async function probeMisskey(config, fetchImpl = globalThis.fetch) {
   const misskey = config.misskey || {};
   const baseUrl = assertHttpsOrLoopbackUrl(misskey.baseUrl, 'misskey.baseUrl');
@@ -125,22 +146,29 @@ export async function probeMetapi(config, fetchImpl = globalThis.fetch) {
   const baseUrl = assertHttpsOrLoopbackUrl(metapi.baseUrl, 'metapi.baseUrl');
   const timeoutMs = metapi.probeTimeoutMs || metapi.timeoutMs || 15000;
   const healthUrl = new URL('/api/desktop/health', baseUrl);
-  let healthResponse;
-  try {
-    healthResponse = await fetchWithTimeout(fetchImpl, healthUrl, {}, timeoutMs, 'Meta API health probe');
-  } catch (error) {
+  const healthProbe = await fetchHealthWithRetry(
+    fetchImpl,
+    healthUrl,
+    timeoutMs,
+    metapi.probeRetries,
+    metapi.probeRetryMs ?? 500,
+  );
+  if (healthProbe.error) {
     return result('metapi', false, {
       baseUrl: String(baseUrl),
       healthPath: healthUrl.pathname,
-      message: error?.message || String(error),
+      attempts: healthProbe.attempts,
+      message: healthProbe.error?.message || String(healthProbe.error),
     });
   }
+  const healthResponse = healthProbe.response;
   const health = await readJsonResponse(healthResponse);
   if (!healthResponse.ok) {
     return result('metapi', false, {
       baseUrl: String(baseUrl),
       healthStatus: healthResponse.status,
       healthPath: healthUrl.pathname,
+      attempts: healthProbe.attempts,
       message: health.message || health.raw || 'Meta API health check failed',
     });
   }
@@ -153,6 +181,7 @@ export async function probeMetapi(config, fetchImpl = globalThis.fetch) {
   return result('metapi', response.ok && body.success !== false, {
     baseUrl: String(baseUrl),
     healthStatus: healthResponse.status,
+    attempts: healthProbe.attempts,
     status: response.status,
     downstreamPath: listUrl.pathname,
     itemCount: Array.isArray(body.items) ? body.items.length : undefined,

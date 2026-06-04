@@ -7,6 +7,7 @@ test('parses probe config path', () => {
     help: false,
     probe: true,
     scanOnce: false,
+    importTestKey: false,
     scanLimit: undefined,
     configPath: 'config.local.json',
   });
@@ -17,6 +18,7 @@ test('parses scan limit flag', () => {
     help: false,
     probe: false,
     scanOnce: true,
+    importTestKey: false,
     scanLimit: 5,
     configPath: 'config.local.json',
   });
@@ -27,7 +29,19 @@ test('parses scan bare numeric limit for npm run ergonomics', () => {
     help: false,
     probe: false,
     scanOnce: true,
+    importTestKey: false,
     scanLimit: 5,
+    configPath: 'config.local.json',
+  });
+});
+
+test('parses import test key mode', () => {
+  assert.deepEqual(parseCliArgs(['--import-test-key', 'config.local.json']), {
+    help: false,
+    probe: false,
+    scanOnce: false,
+    importTestKey: true,
+    scanLimit: undefined,
     configPath: 'config.local.json',
   });
 });
@@ -38,6 +52,7 @@ test('parses help aliases without treating them as config paths', () => {
       help: true,
       probe: false,
       scanOnce: false,
+      importTestKey: false,
       scanLimit: undefined,
       configPath: undefined,
     });

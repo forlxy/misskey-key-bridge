@@ -6,9 +6,10 @@ import { createKeyRegistry } from './keyRegistry.js';
 import { createAsyncQueue } from './asyncQueue.js';
 import { scanConfiguredRooms } from './misskeyChatHistory.js';
 import { CLI_HELP, parseCliArgs } from './cliArgs.js';
+import { importConfiguredTestKey } from './importTestKey.js';
 
 const args = process.argv.slice(2);
-const { help, probe, scanOnce, scanLimit, configPath } = parseCliArgs(args);
+const { help, probe, scanOnce, importTestKey, scanLimit, configPath } = parseCliArgs(args);
 
 if (help) {
   console.log(CLI_HELP);
@@ -20,6 +21,12 @@ assertConfig(config);
 
 if (probe) {
   const report = await runRealProbe(config);
+  console.log(JSON.stringify(report, null, 2));
+  process.exit(report.ok ? 0 : 1);
+}
+
+if (importTestKey) {
+  const report = await importConfiguredTestKey(config);
   console.log(JSON.stringify(report, null, 2));
   process.exit(report.ok ? 0 : 1);
 }
