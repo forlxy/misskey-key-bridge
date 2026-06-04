@@ -65,9 +65,43 @@ async function getFreeLoopbackPort() {
   throw new Error('no free loopback port found in 49100-49999');
 }
 
-async function waitForMetapi(baseUrl, child, timeoutMs) {
+function createMetapiListenHint(child) {
+  let buffer = '';
+  let settled = false;
+  let resolveHint;
+  const promise = new Promise((resolve) => {
+    resolveHint = resolve;
+  });
+  const cleanup = () => {
+    child.stdout?.off?.('data', onData);
+  };
+  const finish = (hint) => {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    resolveHint(hint);
+  };
+  function onData(chunk) {
+    buffer += String(chunk);
+    const match = buffer.match(/\[minimal-metapi\] listen:end .+ \+(\d+)ms/);
+    if (match) {
+      finish({ readySource: 'stdout-listen', elapsedMs: Number(match[1]) });
+    }
+    if (buffer.length > 20000) buffer = buffer.slice(-10000);
+  }
+  child.stdout?.on?.('data', onData);
+  child.once('exit', cleanup);
+  return { promise, stop: cleanup };
+}
+
+async function waitForMetapi(baseUrl, child, timeoutMs, listenHintPromise) {
   const startedAt = Date.now();
   let attempts = 0;
+  let listenHint = null;
+  const hintPromise = listenHintPromise?.then((hint) => {
+    listenHint = hint || null;
+    return listenHint;
+  });
   while (Date.now() - startedAt < timeoutMs) {
     attempts += 1;
     if (child.exitCode !== null || child.signalCode !== null) {
@@ -75,14 +109,20 @@ async function waitForMetapi(baseUrl, child, timeoutMs) {
     }
     try {
       const remainingMs = Math.max(1, timeoutMs - (Date.now() - startedAt));
-      const attemptTimeout = Math.min(2000, remainingMs);
+      const attemptTimeout = Math.min(listenHint ? 2000 : 500, remainingMs);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(new Error(`Meta API health probe timed out after ${attemptTimeout}ms`)), attemptTimeout);
+      timer.unref?.();
       try {
         const response = await fetch(`${baseUrl}/api/desktop/health`, { signal: controller.signal });
         const body = await response.json().catch(() => null);
         if (response.status === 200 && body?.ok === true) {
-          return { attempts, readyMs: Date.now() - startedAt, readySource: 'health' };
+          return {
+            attempts,
+            readyMs: Date.now() - startedAt,
+            readySource: listenHint ? 'health-after-listen' : 'health',
+            ...(listenHint ? { listenHintElapsedMs: listenHint.elapsedMs } : {}),
+          };
         }
       } finally {
         clearTimeout(timer);
@@ -90,7 +130,12 @@ async function waitForMetapi(baseUrl, child, timeoutMs) {
     } catch {
       // Service is still booting.
     }
-    await sleep(Math.min(1000, 100 + attempts * 100));
+    const delayMs = Math.min(1000, 100 + attempts * 100);
+    if (!listenHint && hintPromise) {
+      await Promise.race([sleep(delayMs), hintPromise]);
+    } else {
+      await sleep(delayMs);
+    }
   }
   throw new Error(`Meta API did not become healthy within ${timeoutMs}ms`);
 }
@@ -135,6 +180,7 @@ function runNode(args, env) {
 async function fetchJsonWithTimeout(fetchImpl, url, init, timeoutMs, label) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+  timer.unref?.();
   try {
     const response = await fetchImpl(url, { ...init, signal: controller.signal });
     const text = await response.text();
@@ -150,21 +196,56 @@ async function fetchJsonWithTimeout(fetchImpl, url, init, timeoutMs, label) {
   }
 }
 
+function shouldRetryProbeResponse(response) {
+  return response.status === 408 || response.status === 429 || response.status >= 500;
+}
+
+async function fetchJsonWithRetry(fetchImpl, url, init, timeoutMs, retries, retryMs, label) {
+  let lastResponse;
+  let lastBody;
+  let lastError;
+  const attempts = Math.max(1, Math.trunc(Number(retries || 0)) + 1);
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const result = await fetchJsonWithTimeout(fetchImpl, url, init, timeoutMs, label);
+      lastResponse = result.response;
+      lastBody = result.body;
+      if (!shouldRetryProbeResponse(lastResponse) || attempt === attempts) {
+        return { response: lastResponse, body: lastBody, attempts: attempt };
+      }
+    } catch (error) {
+      lastError = error;
+      if (attempt === attempts) return { error, attempts: attempt };
+    }
+    await sleep(retryMs);
+  }
+  return { response: lastResponse, body: lastBody, error: lastError, attempts };
+}
+
 async function probeMetapiAfterHealth(config, fetchImpl, healthPromise) {
   const health = await healthPromise;
   const metapi = config.metapi || {};
   const baseUrl = new URL(metapi.baseUrl);
   const timeoutMs = metapi.probeTimeoutMs || metapi.timeoutMs || 15000;
   const listUrl = new URL('/api/downstream-keys', baseUrl);
-  const { response, body } = await fetchJsonWithTimeout(fetchImpl || globalThis.fetch, listUrl, {
-    headers: { authorization: `Bearer ${metapi.token}` },
-  }, timeoutMs, 'Meta API downstream key probe');
+  const listProbe = await fetchJsonWithRetry(
+    fetchImpl || globalThis.fetch,
+    listUrl,
+    { headers: { authorization: `Bearer ${metapi.token}` } },
+    timeoutMs,
+    metapi.probeRetries,
+    metapi.probeRetryMs ?? 500,
+    'Meta API downstream key probe',
+  );
+  if (listProbe.error) throw listProbe.error;
+  const { response, body } = listProbe;
   return {
     name: 'metapi',
     ok: response.ok && body.success !== false,
     baseUrl: String(baseUrl),
     healthStatus: 200,
     attempts: health.attempts,
+    downstreamAttempts: listProbe.attempts,
     status: response.status,
     downstreamPath: listUrl.pathname,
     itemCount: Array.isArray(body.items) ? body.items.length : undefined,
@@ -451,9 +532,10 @@ async function main() {
   });
   metapi.stdout.pipe(createWriteStream(stdoutPath, { flags: 'a' }));
   metapi.stderr.pipe(createWriteStream(stderrPath, { flags: 'a' }));
+  const listenHint = createMetapiListenHint(metapi);
 
   try {
-    const healthPromise = waitForMetapi(baseUrl, metapi, options.timeoutMs).catch((error) => {
+    const healthPromise = waitForMetapi(baseUrl, metapi, options.timeoutMs, listenHint.promise).catch((error) => {
       throw new Error(`${error?.message || String(error)}; pid=${metapi.pid}; port=${port}; stdout=${stdoutPath}; stderr=${stderrPath}`);
     });
     const checksCanOverlapStartup = templateExists && !options.subprocessChecks;
@@ -479,6 +561,7 @@ async function main() {
         healthReadyMs: health.readyMs,
         healthAttempts: health.attempts,
         readySource: health.readySource,
+        ...(health.listenHintElapsedMs ? { listenHintElapsedMs: health.listenHintElapsedMs } : {}),
         checksOverlappedStartup: checksCanOverlapStartup,
         startupStages: parseStartupStages(metapiStdout),
         stdoutPath,
@@ -495,6 +578,7 @@ async function main() {
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.ok ? 0 : 1;
   } finally {
+    listenHint.stop();
     await stopChild(metapi);
     await rm(resolve(tempRoot, 'metapi-data'), { recursive: true, force: true });
   }

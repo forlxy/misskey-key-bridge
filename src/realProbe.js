@@ -144,6 +144,31 @@ async function fetchHealthWithRetry(fetchImpl, url, timeoutMs, retries, retryMs)
   return { response: lastResponse, error: lastError, attempts };
 }
 
+function shouldRetryProbeResponse(response) {
+  return response.status === 408 || response.status === 429 || response.status >= 500;
+}
+
+async function fetchJsonWithRetry(fetchImpl, url, init, timeoutMs, retries, retryMs, label) {
+  let lastError;
+  let lastResponse;
+  let lastBody;
+  const attempts = Math.max(1, Math.trunc(Number(retries || 0)) + 1);
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      lastResponse = await fetchWithTimeout(fetchImpl, url, init, timeoutMs, label);
+      lastBody = await readJsonResponse(lastResponse);
+      if (!shouldRetryProbeResponse(lastResponse) || attempt === attempts) {
+        return { response: lastResponse, body: lastBody, attempts: attempt };
+      }
+    } catch (error) {
+      lastError = error;
+      if (attempt === attempts) return { error, attempts: attempt };
+    }
+    await sleep(retryMs);
+  }
+  return { response: lastResponse, body: lastBody, error: lastError, attempts };
+}
+
 export async function probeMisskey(config, fetchImpl = globalThis.fetch, options = {}) {
   const misskey = config.misskey || {};
   const baseUrl = assertHttpsOrLoopbackUrl(misskey.baseUrl, 'misskey.baseUrl');
@@ -255,14 +280,31 @@ export async function probeMetapi(config, fetchImpl = globalThis.fetch) {
   }
 
   const listUrl = new URL('/api/downstream-keys', baseUrl);
-  const response = await fetchWithTimeout(fetchImpl, listUrl, {
-    headers: { authorization: `Bearer ${metapi.token}` },
-  }, timeoutMs, 'Meta API downstream key probe');
-  const body = await readJsonResponse(response);
+  const listProbe = await fetchJsonWithRetry(
+    fetchImpl,
+    listUrl,
+    { headers: { authorization: `Bearer ${metapi.token}` } },
+    timeoutMs,
+    metapi.probeRetries,
+    metapi.probeRetryMs ?? 500,
+    'Meta API downstream key probe',
+  );
+  if (listProbe.error) {
+    return result('metapi', false, {
+      baseUrl: String(baseUrl),
+      healthStatus: healthResponse.status,
+      attempts: healthProbe.attempts,
+      downstreamAttempts: listProbe.attempts,
+      downstreamPath: listUrl.pathname,
+      message: formatErrorMessage(listProbe.error),
+    });
+  }
+  const { response, body } = listProbe;
   return result('metapi', response.ok && body.success !== false, {
     baseUrl: String(baseUrl),
     healthStatus: healthResponse.status,
     attempts: healthProbe.attempts,
+    downstreamAttempts: listProbe.attempts,
     status: response.status,
     downstreamPath: listUrl.pathname,
     itemCount: Array.isArray(body.items) ? body.items.length : undefined,

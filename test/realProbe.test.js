@@ -353,3 +353,57 @@ test('retries Meta API health before protected route checks', async () => {
   assert.equal(calls.filter((url) => url.endsWith('/api/desktop/health')).length, 2);
   assert.equal(calls.some((url) => url.endsWith('/api/downstream-keys')), true);
 });
+
+test('retries Meta API protected route probe after health succeeds', async () => {
+  const calls = [];
+  const report = await runRealProbe({
+    misskey: {
+      baseUrl: 'https://misskey.example',
+      token: 'misskey-token',
+    },
+    match: {
+      roomIds: [],
+    },
+    validation: {
+      baseUrl: 'https://api.example/v1',
+      endpoint: 'responses',
+      model: 'gpt-5.5',
+      testKey: 'sk-valid123',
+    },
+    metapi: {
+      baseUrl: 'http://127.0.0.1:4000',
+      token: 'admin-token',
+      probeRetries: 1,
+      probeRetryMs: 0,
+    },
+    codexAuth: {
+      path: process.cwd(),
+    },
+  }, {
+    WebSocketImpl: OpenWebSocket,
+    fetch: async (url) => {
+      calls.push(String(url));
+      if (String(url).endsWith('/api/i')) {
+        return new Response(JSON.stringify({ id: 'u1', username: 'alice' }), { status: 200 });
+      }
+      if (String(url).endsWith('/v1/responses')) {
+        return new Response(JSON.stringify({ id: 'resp-1' }), { status: 200 });
+      }
+      if (String(url).endsWith('/api/desktop/health')) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      if (String(url).endsWith('/api/downstream-keys')) {
+        const downstreamCalls = calls.filter((call) => call.endsWith('/api/downstream-keys')).length;
+        return new Response(JSON.stringify(downstreamCalls > 1
+          ? { success: true, items: [] }
+          : { success: false, message: 'warming' }), { status: downstreamCalls > 1 ? 200 : 503 });
+      }
+      throw new Error(`unexpected URL ${url}`);
+    },
+  });
+
+  const metapi = report.checks.find((check) => check.name === 'metapi');
+  assert.equal(report.ok, true);
+  assert.equal(metapi.downstreamAttempts, 2);
+  assert.equal(calls.filter((url) => url.endsWith('/api/downstream-keys')).length, 2);
+});
