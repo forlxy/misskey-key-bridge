@@ -43,6 +43,7 @@ test('rejects work that waits in the queue too long', async () => {
     concurrency: 1,
     maxQueued: 10,
     waitTimeoutMs: 5,
+    unrefTimers: false,
     onDrop: (error) => drops.push(error.message),
   });
   const release = {};
@@ -58,4 +59,31 @@ test('rejects work that waits in the queue too long', async () => {
 
   release.resolve('first');
   assert.equal(await first, 'first');
+});
+
+test('does not keep the process alive for queue wait timers when unref is available', () => {
+  const timers = [];
+  const queue = createAsyncQueue({
+    concurrency: 1,
+    maxQueued: 10,
+    waitTimeoutMs: 1000,
+    setTimeout: (handler, ms) => {
+      const timer = {
+        handler,
+        ms,
+        unrefCalled: false,
+        unref() {
+          this.unrefCalled = true;
+        },
+      };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeout: () => {},
+  });
+  queue.add(() => new Promise(() => {}));
+  queue.add(async () => 'queued').catch(() => {});
+
+  assert.equal(timers.length >= 1, true);
+  assert.equal(timers.every((timer) => timer.unrefCalled), true);
 });

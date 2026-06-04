@@ -1,10 +1,15 @@
+function unrefTimer(timer) {
+  if (typeof timer?.unref === 'function') timer.unref();
+  return timer;
+}
+
 export function createTimeoutSignal(timeoutMs, label = 'request') {
   const ms = Math.max(0, Number(timeoutMs || 0));
   if (ms <= 0) return { signal: undefined, clear: () => {} };
   const controller = new AbortController();
-  const timer = setTimeout(() => {
+  const timer = unrefTimer(setTimeout(() => {
     controller.abort(new Error(`${label} timed out after ${ms}ms`));
-  }, ms);
+  }, ms));
   return {
     signal: controller.signal,
     clear: () => clearTimeout(timer),

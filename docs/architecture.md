@@ -54,6 +54,7 @@ Expected behavior:
 - Saved output files are written with restrictive file permissions where the platform supports POSIX modes.
 - Codex auth updates are disabled unless `codexAuth` is configured, and writes are atomic.
 - Validation, Meta API, and probe requests use abort timeouts to avoid indefinite hangs.
+- Request and queue wait timeout timers are unref'ed where the runtime supports it, so short-lived commands are not kept alive only by cleanup timers.
 - Meta API import can retry transient request failures or temporary 408/429/5xx responses with `metapi.importRetries` / `metapi.importRetryMs`; the import endpoint is idempotent, so retrying does not create duplicate keys.
 - The direct import smoke command checks Meta API health before spending a real AI validation request unless `metapi.preflightBeforeImport` is set to `false`.
 - Meta API probe checks `/api/desktop/health` before protected routes and can retry briefly with `metapi.probeRetries` / `metapi.probeRetryMs` while a local service starts.
