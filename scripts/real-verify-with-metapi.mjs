@@ -173,6 +173,30 @@ async function probeMetapiAfterHealth(config, fetchImpl, healthPromise) {
   };
 }
 
+async function withTemporaryEnv(env, action) {
+  const previousEnv = {};
+  for (const key of Object.keys(env)) {
+    previousEnv[key] = process.env[key];
+    process.env[key] = env[key];
+  }
+  try {
+    return await action();
+  } finally {
+    for (const [key, value] of Object.entries(previousEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+async function loadVerifiedConfig(configPath, env) {
+  return await withTemporaryEnv(env, async () => {
+    const config = await loadConfig(configPath);
+    assertConfig(config);
+    return config;
+  });
+}
+
 function resolveValidationKey(config) {
   return config.validation?.testKey || process.env.OPENAI_API_KEY;
 }
@@ -187,18 +211,11 @@ function cachedProbeValidation(probeReport, expectedKey) {
   };
 }
 
-async function runInProcessChecks(options, env, healthPromise = null) {
-  const previousEnv = {
-    METAPI_BASE_URL: process.env.METAPI_BASE_URL,
-    METAPI_TOKEN: process.env.METAPI_TOKEN,
-  };
-  Object.assign(process.env, {
+async function runInProcessChecks(options, env, config, healthPromise = null) {
+  return await withTemporaryEnv({
     METAPI_BASE_URL: env.METAPI_BASE_URL,
     METAPI_TOKEN: env.METAPI_TOKEN,
-  });
-  try {
-    const config = await loadConfig(options.configPath);
-    assertConfig(config);
+  }, async () => {
     const metapiPreflight = createMetapiPreflight(config, healthPromise ? {
       probeMetapi: async (probeConfig, fetchImpl) => {
         return probeMetapiAfterHealth(probeConfig, fetchImpl, healthPromise);
@@ -253,12 +270,7 @@ async function runInProcessChecks(options, env, healthPromise = null) {
         stderr: '',
       },
     };
-  } finally {
-    if (previousEnv.METAPI_BASE_URL === undefined) delete process.env.METAPI_BASE_URL;
-    else process.env.METAPI_BASE_URL = previousEnv.METAPI_BASE_URL;
-    if (previousEnv.METAPI_TOKEN === undefined) delete process.env.METAPI_TOKEN;
-    else process.env.METAPI_TOKEN = previousEnv.METAPI_TOKEN;
-  }
+  });
 }
 
 async function runSubprocessChecks(options, env) {
@@ -387,6 +399,18 @@ async function main() {
 
   const port = await getFreeLoopbackPort();
   const baseUrl = `http://127.0.0.1:${port}`;
+  const authToken = `bridge-real-verify-${process.pid}-${Date.now()}`;
+  const proxyToken = `bridge-real-proxy-${process.pid}-${Date.now()}`;
+  const env = {
+    ...process.env,
+    METAPI_BASE_URL: baseUrl,
+    METAPI_TOKEN: authToken,
+  };
+  const verifiedConfig = options.subprocessChecks ? null : await loadVerifiedConfig(options.configPath, {
+    METAPI_BASE_URL: baseUrl,
+    METAPI_TOKEN: authToken,
+  });
+
   const tempRoot = await mkdtemp(resolve(tmpdir(), 'misskey-key-bridge-real-'));
   const metapiDataDir = resolve(tempRoot, 'metapi-data');
   const metapiDbPath = resolve(metapiDataDir, 'hub.db');
@@ -394,8 +418,6 @@ async function main() {
   const templateDbPath = resolve(cacheDir, 'metapi-empty-template.sqlite');
   const stdoutPath = resolve(tempRoot, 'metapi.out.log');
   const stderrPath = resolve(tempRoot, 'metapi.err.log');
-  const authToken = `bridge-real-verify-${process.pid}-${Date.now()}`;
-  const proxyToken = `bridge-real-proxy-${process.pid}-${Date.now()}`;
 
   await mkdir(metapiDataDir, { recursive: true });
   const templateExists = existsSync(templateDbPath);
@@ -430,25 +452,19 @@ async function main() {
   metapi.stdout.pipe(createWriteStream(stdoutPath, { flags: 'a' }));
   metapi.stderr.pipe(createWriteStream(stderrPath, { flags: 'a' }));
 
-  const env = {
-    ...process.env,
-    METAPI_BASE_URL: baseUrl,
-    METAPI_TOKEN: authToken,
-  };
-
   try {
     const healthPromise = waitForMetapi(baseUrl, metapi, options.timeoutMs).catch((error) => {
       throw new Error(`${error?.message || String(error)}; pid=${metapi.pid}; port=${port}; stdout=${stdoutPath}; stderr=${stderrPath}`);
     });
     const checksCanOverlapStartup = templateExists && !options.subprocessChecks;
-    let checksPromise = checksCanOverlapStartup ? settlePromise(runInProcessChecks(options, env, healthPromise)) : null;
+    let checksPromise = checksCanOverlapStartup ? settlePromise(runInProcessChecks(options, env, verifiedConfig, healthPromise)) : null;
     const health = await healthPromise;
     if (!existsSync(templateDbPath) && existsSync(metapiDbPath)) {
       await mkdir(cacheDir, { recursive: true });
       await copyFile(metapiDbPath, templateDbPath);
     }
     if (!checksPromise && !options.subprocessChecks) {
-      checksPromise = settlePromise(runInProcessChecks(options, env));
+      checksPromise = settlePromise(runInProcessChecks(options, env, verifiedConfig));
     }
     const checks = options.subprocessChecks ? await runSubprocessChecks(options, env) : await checksPromise;
     if (checks.error) throw checks.error;
