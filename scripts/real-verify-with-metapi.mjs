@@ -253,12 +253,15 @@ async function fetchJsonWithRetry(fetchImpl, url, init, timeoutMs, retries, retr
 }
 
 async function probeMetapiAfterRouteStart(config, fetchImpl, readyPromise) {
+  const startedAt = Date.now();
   const ready = await readyPromise;
+  const readinessWaitMs = Math.max(0, Date.now() - startedAt);
   const metapi = config.metapi || {};
   const baseUrl = new URL(metapi.baseUrl);
   const timeoutMs = metapi.probeTimeoutMs || metapi.timeoutMs || 15000;
   const protectedProbeRetries = metapi.probeRetries ?? 2;
   const listUrl = new URL('/api/downstream-keys', baseUrl);
+  const downstreamStartedAt = Date.now();
   const listProbe = await fetchJsonWithRetry(
     fetchImpl || globalThis.fetch,
     listUrl,
@@ -268,6 +271,7 @@ async function probeMetapiAfterRouteStart(config, fetchImpl, readyPromise) {
     metapi.probeRetryMs ?? 500,
     'Meta API downstream key probe',
   );
+  const downstreamProbeMs = Math.max(0, Date.now() - downstreamStartedAt);
   if (listProbe.error) throw listProbe.error;
   const { response, body } = listProbe;
   return {
@@ -284,6 +288,8 @@ async function probeMetapiAfterRouteStart(config, fetchImpl, readyPromise) {
     readinessReused: true,
     readinessSource: ready.readySource,
     healthVerified: ready.healthVerified,
+    readinessWaitMs,
+    downstreamProbeMs,
   };
 }
 
