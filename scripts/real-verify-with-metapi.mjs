@@ -1,9 +1,9 @@
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import net from 'node:net';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -14,6 +14,7 @@ function parseArgs(argv) {
     metapiRepo: resolve(repoRoot, '..', 'metapi'),
     timeoutMs: 180000,
     scanLimit: 5,
+    fullMetapi: false,
   };
   const positional = [];
   for (let i = 0; i < argv.length; i += 1) {
@@ -21,6 +22,7 @@ function parseArgs(argv) {
     if (arg === '--metapi-repo') options.metapiRepo = resolve(argv[++i] || '');
     else if (arg === '--timeout-ms') options.timeoutMs = Number(argv[++i] || options.timeoutMs);
     else if (arg === '--scan-limit') options.scanLimit = Number(argv[++i] || options.scanLimit);
+    else if (arg === '--full-metapi') options.fullMetapi = true;
     else if (!arg.startsWith('--')) positional.push(arg);
   }
   if (positional[0]) options.configPath = positional[0];
@@ -128,6 +130,58 @@ async function stopChild(child) {
   }
 }
 
+async function writeMinimalMetapiServer(tempRoot, metapiRepo) {
+  const childPath = resolve(tempRoot, 'minimal-metapi-server.mjs');
+  const metapiPackageUrl = pathToFileURL(resolve(metapiRepo, 'package.json')).href;
+  const migrateUrl = pathToFileURL(resolve(metapiRepo, 'dist', 'server', 'db', 'migrate.js')).href;
+  const routeUrl = pathToFileURL(resolve(metapiRepo, 'dist', 'server', 'routes', 'api', 'downstreamApiKeys.js')).href;
+  await writeFile(childPath, `import { createRequire } from 'node:module';
+import { runSqliteMigrations } from ${JSON.stringify(migrateUrl)};
+import { downstreamApiKeysRoutes } from ${JSON.stringify(routeUrl)};
+
+const require = createRequire(${JSON.stringify(metapiPackageUrl)});
+const Fastify = require('fastify');
+const port = Number(process.env.PORT || 0);
+const host = process.env.HOST || '127.0.0.1';
+const authToken = process.env.AUTH_TOKEN || '';
+if (!port) throw new Error('PORT is required');
+if (!authToken) throw new Error('AUTH_TOKEN is required');
+
+console.log('[minimal-metapi] migrate:start');
+runSqliteMigrations();
+console.log('[minimal-metapi] migrate:end');
+
+const app = Fastify({ logger: false });
+console.log('[minimal-metapi] fastify:created');
+app.addHook('onRequest', async (request, reply) => {
+  if (request.url === '/api/desktop/health') return;
+  const authorization = request.headers.authorization || '';
+  if (authorization !== \`Bearer \${authToken}\`) {
+    return reply.code(401).send({ success: false, message: 'Unauthorized' });
+  }
+});
+app.get('/api/desktop/health', async () => ({ ok: true }));
+console.log('[minimal-metapi] routes:register:start');
+await app.register(downstreamApiKeysRoutes);
+console.log('[minimal-metapi] routes:register:end');
+
+let closing = false;
+async function shutdown() {
+  if (closing) return;
+  closing = true;
+  await app.close().catch(() => undefined);
+  process.exit(0);
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+
+console.log('[minimal-metapi] listen:start');
+await app.listen({ port, host });
+console.log(\`minimal metapi downstream-key server running on \${host}:\${port}\`);
+`, 'utf8');
+  return childPath;
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   if (!process.env.OPENAI_API_KEY) {
@@ -135,20 +189,33 @@ async function main() {
   }
 
   const serverEntry = resolve(options.metapiRepo, 'dist', 'server', 'index.js');
+  const migrateEntry = resolve(options.metapiRepo, 'dist', 'server', 'db', 'migrate.js');
+  const downstreamRouteEntry = resolve(options.metapiRepo, 'dist', 'server', 'routes', 'api', 'downstreamApiKeys.js');
   const webIndex = resolve(options.metapiRepo, 'dist', 'web', 'index.html');
   if (!existsSync(serverEntry)) throw new Error(`${serverEntry} is missing; build Meta API first`);
-  if (!existsSync(webIndex)) throw new Error(`${webIndex} is missing; build Meta API web first`);
+  if (!existsSync(migrateEntry)) throw new Error(`${migrateEntry} is missing; build Meta API server first`);
+  if (!existsSync(downstreamRouteEntry)) throw new Error(`${downstreamRouteEntry} is missing; build Meta API server first`);
+  if (options.fullMetapi && !existsSync(webIndex)) throw new Error(`${webIndex} is missing; build Meta API web first`);
 
   const port = await getFreeLoopbackPort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const tempRoot = await mkdtemp(resolve(tmpdir(), 'misskey-key-bridge-real-'));
   const metapiDataDir = resolve(tempRoot, 'metapi-data');
+  const metapiDbPath = resolve(metapiDataDir, 'hub.db');
+  const cacheDir = resolve(repoRoot, '.real-verify');
+  const templateDbPath = resolve(cacheDir, 'metapi-empty-template.sqlite');
   const stdoutPath = resolve(tempRoot, 'metapi.out.log');
   const stderrPath = resolve(tempRoot, 'metapi.err.log');
   const authToken = `bridge-real-verify-${process.pid}-${Date.now()}`;
   const proxyToken = `bridge-real-proxy-${process.pid}-${Date.now()}`;
 
-  const metapi = spawn(process.execPath, [serverEntry], {
+  await mkdir(metapiDataDir, { recursive: true });
+  if (existsSync(templateDbPath)) {
+    await copyFile(templateDbPath, metapiDbPath);
+  }
+
+  const minimalServerEntry = options.fullMetapi ? null : await writeMinimalMetapiServer(tempRoot, options.metapiRepo);
+  const metapi = spawn(process.execPath, [options.fullMetapi ? serverEntry : minimalServerEntry], {
     cwd: options.metapiRepo,
     env: {
       ...process.env,
@@ -182,6 +249,10 @@ async function main() {
     } catch (error) {
       throw new Error(`${error?.message || String(error)}; pid=${metapi.pid}; port=${port}; stdout=${stdoutPath}; stderr=${stderrPath}`);
     }
+    if (!existsSync(templateDbPath) && existsSync(metapiDbPath)) {
+      await mkdir(cacheDir, { recursive: true });
+      await copyFile(metapiDbPath, templateDbPath);
+    }
     const probe = await runNode(['src/index.js', '--probe', options.configPath], env);
     const importTest = await runNode(['src/index.js', '--import-test-key', options.configPath], env);
     const scan = await runNode(['src/index.js', '--scan-once', options.configPath, String(options.scanLimit)], env);
@@ -189,6 +260,7 @@ async function main() {
     const report = {
       ok: probe.code === 0 && importTest.code === 0 && scan.code === 0,
       metapi: {
+        mode: options.fullMetapi ? 'full' : 'minimal-downstream-key',
         baseUrl,
         healthReadyMs: health.readyMs,
         healthAttempts: health.attempts,
