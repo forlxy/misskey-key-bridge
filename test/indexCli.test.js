@@ -28,6 +28,15 @@ test('index help exits cleanly', async () => {
   assert.equal(result.stderr, '');
 });
 
+test('release check help exits cleanly', async () => {
+  const result = await execNode(['scripts/release-check.mjs', '--help']);
+
+  assert.equal(result.code, 0);
+  assert.match(result.stdout, /Usage:/);
+  assert.match(result.stdout, /verify:release:real/);
+  assert.equal(result.stderr, '');
+});
+
 test('index config failures print a concise fatal message', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'bridge-index-cli-'));
   const configPath = join(dir, 'invalid.json');
