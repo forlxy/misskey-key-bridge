@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -46,7 +46,7 @@ test('publish check help exits cleanly', async () => {
   assert.match(result.stdout, /Usage:/);
   assert.match(result.stdout, /verify:publish/);
   assert.match(result.stdout, /package-lock root version/);
-  assert.match(result.stdout, /release notes exist/);
+  assert.match(result.stdout, /release notes exist and name/);
   assert.equal(result.stderr, '');
 });
 
@@ -101,6 +101,36 @@ test('publish check rejects missing release notes', async () => {
 
     assert.equal(result.code, 1);
     assert.match(result.stderr, /docs\/release-0\.3\.0\.md is missing/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('publish check rejects release notes for another version', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-publish-check-'));
+  await mkdir(join(dir, 'docs'), { recursive: true });
+  await writeFile(join(dir, 'package.json'), JSON.stringify({
+    name: 'misskey-key-bridge',
+    version: '0.3.0',
+  }), 'utf8');
+  await writeFile(join(dir, 'package-lock.json'), JSON.stringify({
+    name: 'misskey-key-bridge',
+    version: '0.3.0',
+    lockfileVersion: 3,
+    packages: {
+      '': {
+        name: 'misskey-key-bridge',
+        version: '0.3.0',
+      },
+    },
+  }), 'utf8');
+  await writeFile(join(dir, 'docs', 'release-0.3.0.md'), '# Release 0.2.0\n', 'utf8');
+
+  try {
+    const result = await execNode([join(process.cwd(), 'scripts/publish-check.mjs')], { cwd: dir });
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /docs\/release-0\.3\.0\.md does not mention Release 0\.3\.0/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

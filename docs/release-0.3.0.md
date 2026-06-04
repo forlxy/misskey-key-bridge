@@ -10,7 +10,7 @@
 ## Verification
 
 - `npm run verify:release:real -- config.local.json 300000 5` passed the release gate: release, real verification, and publish script syntax; 91 passed / 1 skipped unit tests; bridge-managed real verification; and `git diff --check`.
-- After adding the publish metadata checks, `npm test` passed with 93 passed / 1 skipped unit tests.
+- After adding the publish metadata checks, `npm test` passed with 94 passed / 1 skipped unit tests.
 - After the stream lifecycle hardening, `npm test` passed with 91 passed / 1 skipped unit tests. Stream lifecycle tests cover stop/start reuse, stop-time socket detachment, and stale socket close events.
 - The real verification completed in 106846ms, made the temporary Meta API route healthy through HTTP polling in 102556ms, and overlapped independent checks while Meta API booted.
 - The latest child startup `listen:end` was 89332ms with migration skipped from the cached template, and the report kept that listen hint separate from final HTTP health readiness.
@@ -27,5 +27,5 @@
 - Full sibling `metapi` runtime startup is still the dominant cost on this machine and has shown enough cold-start variance that the documented real verification timeout is 300000ms. The bridge runner narrows the route surface, skips repeated migrations when `.real-verify/metapi-empty-template.sqlite` exists, records the child `listen:end` hint, can begin protected-route checks from that hint, still waits for HTTP health for final readiness evidence, and reuses one Meta API preflight cache across probe/import/scan.
 - This repository has no remote configured yet, so push/release publication is unavailable until a private remote is added.
 - `npm run verify:publish` also checks that the package lock root version matches `package.json`, so a version bump cannot be tagged with stale lockfile metadata.
-- `npm run verify:publish` checks that `docs/release-0.3.0.md` exists before push, so a version tag is not published without release notes.
+- `npm run verify:publish` checks that `docs/release-0.3.0.md` exists and names `Release 0.3.0` before push, so a version tag is not published with missing or stale release notes.
 - `npm run verify:release` checks whitespace in both unstaged and staged diffs, so staged release fixes cannot bypass `git diff --check`.

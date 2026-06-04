@@ -31,7 +31,7 @@ function printHelp() {
 Checks:
   clean git worktree
   package-lock root version matches package version
-  release notes exist for package version
+  release notes exist and name the package version
   HEAD tag matches package version
   at least one git remote is configured`);
 }
@@ -55,6 +55,10 @@ async function main() {
 
   try {
     await access(releaseNotesPath);
+    const releaseNotes = await readFile(releaseNotesPath, 'utf8');
+    if (!releaseNotes.includes(`# Release ${pkg.version}`)) {
+      failures.push(`${releaseNotesPath} does not mention Release ${pkg.version}`);
+    }
   } catch {
     failures.push(`${releaseNotesPath} is missing`);
   }
