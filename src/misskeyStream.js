@@ -20,6 +20,7 @@ export class MisskeyStream {
     this.random = options.random || Math.random;
     this.shouldReconnect = options.shouldReconnect ?? true;
     this.onError = options.onError || (() => {});
+    this.onStatus = options.onStatus || (() => {});
     this.socket = null;
     this.closed = false;
     this.reconnectAttempts = 0;
@@ -32,17 +33,31 @@ export class MisskeyStream {
     const url = buildStreamingUrl(this.config.baseUrl, this.config.token);
     this.clearReconnectTimer();
     this.stopHeartbeat();
+    this.onStatus({
+      status: 'connecting',
+      host: url.host,
+      channels: (this.config.channels || []).length,
+    });
     this.socket = new this.WebSocketImpl(url);
     this.socket.addEventListener('open', () => {
       this.reconnectAttempts = 0;
       this.subscribe();
       this.startHeartbeat();
+      this.onStatus({
+        status: 'connected',
+        host: url.host,
+        channels: (this.config.channels || []).length,
+      });
     });
     this.socket.addEventListener('message', (event) => {
       this.handleMessage(event).catch((error) => this.onError(error));
     });
     this.socket.addEventListener('close', () => {
       this.stopHeartbeat();
+      this.onStatus({
+        status: 'closed',
+        host: url.host,
+      });
       this.scheduleReconnect();
     });
     this.socket.addEventListener('error', (event) => {
@@ -133,6 +148,11 @@ export class MisskeyStream {
     const delay = this.getReconnectDelay();
     this.reconnectAttempts += 1;
     this.clearReconnectTimer();
+    this.onStatus({
+      status: 'reconnecting',
+      delayMs: delay,
+      attempt: this.reconnectAttempts,
+    });
     this.reconnectTimer = this.setTimeout(() => {
       this.reconnectTimer = null;
       if (!this.closed) this.start();

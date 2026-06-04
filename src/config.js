@@ -89,6 +89,16 @@ export function assertConfig(config) {
   validateNonNegativeNumber(config.metapi?.importRetryMs, 'metapi.importRetryMs', errors);
   validateNonNegativeNumber(config.metapi?.preflightCacheMs, 'metapi.preflightCacheMs', errors);
   validateNonNegativeNumber(config.metapi?.preflightFailureCacheMs, 'metapi.preflightFailureCacheMs', errors);
+  validateNonNegativeNumber(config.misskey?.reconnectMs, 'misskey.reconnectMs', errors);
+  validateNonNegativeNumber(config.misskey?.reconnectMaxMs, 'misskey.reconnectMaxMs', errors);
+  validateNonNegativeNumber(config.misskey?.reconnectFactor, 'misskey.reconnectFactor', errors);
+  validateNonNegativeNumber(config.misskey?.reconnectJitterRatio, 'misskey.reconnectJitterRatio', errors);
+  validateNonNegativeNumber(config.misskey?.pingIntervalMs, 'misskey.pingIntervalMs', errors);
+  validateNonNegativeNumber(config.misskey?.historyLimit, 'misskey.historyLimit', errors);
+  validateNonNegativeNumber(config.misskey?.historyProbeLimit, 'misskey.historyProbeLimit', errors);
+  validateNonNegativeNumber(config.misskey?.historyTimeoutMs, 'misskey.historyTimeoutMs', errors);
+  validateNonNegativeNumber(config.misskey?.probeConcurrency, 'misskey.probeConcurrency', errors);
+  validateNonNegativeNumber(config.misskey?.probeTimeoutMs, 'misskey.probeTimeoutMs', errors);
   validateNonNegativeNumber(config.misskey?.historyConcurrency, 'misskey.historyConcurrency', errors);
   validateNonNegativeNumber(config.runtime?.eventQueue?.concurrency, 'runtime.eventQueue.concurrency', errors);
   validateNonNegativeNumber(config.runtime?.eventQueue?.maxQueued, 'runtime.eventQueue.maxQueued', errors);

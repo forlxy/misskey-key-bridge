@@ -48,6 +48,7 @@ test('rejects remote plaintext Misskey streaming URL', () => {
 test('subscribes channels and routes messages', async () => {
   FakeWebSocket.instances = [];
   const received = [];
+  const statuses = [];
   const stream = new MisskeyStream({
     baseUrl: 'https://misskey.example',
     token: 'token',
@@ -57,6 +58,7 @@ test('subscribes channels and routes messages', async () => {
   }, {
     WebSocketImpl: FakeWebSocket,
     shouldReconnect: false,
+    onStatus: (event) => statuses.push(event),
   });
 
   const socket = stream.start();
@@ -73,6 +75,11 @@ test('subscribes channels and routes messages', async () => {
     }),
   });
   assert.deepEqual(received, [{ type: 'messagingMessage', body: { text: 'hello' } }]);
+  assert.deepEqual(statuses, [
+    { status: 'connecting', host: 'misskey.example', channels: 1 },
+    { status: 'connected', host: 'misskey.example', channels: 1 },
+  ]);
+  assert.equal(JSON.stringify(statuses).includes('token'), false);
 });
 
 test('captures message handler errors without rejecting handleMessage', async () => {
@@ -102,6 +109,7 @@ test('captures message handler errors without rejecting handleMessage', async ()
 test('backs off reconnect attempts with a bounded delay', () => {
   FakeWebSocket.instances = [];
   const delays = [];
+  const statuses = [];
   const stream = new MisskeyStream({
     baseUrl: 'https://misskey.example',
     token: 'token',
@@ -116,6 +124,7 @@ test('backs off reconnect attempts with a bounded delay', () => {
       return { handler };
     },
     clearTimeout: () => {},
+    onStatus: (event) => statuses.push(event),
   });
 
   const socket = stream.start();
@@ -124,6 +133,11 @@ test('backs off reconnect attempts with a bounded delay', () => {
   socket.emit('close');
 
   assert.deepEqual(delays, [100, 200, 400]);
+  assert.deepEqual(statuses.filter((event) => event.status === 'reconnecting'), [
+    { status: 'reconnecting', delayMs: 100, attempt: 1 },
+    { status: 'reconnecting', delayMs: 200, attempt: 2 },
+    { status: 'reconnecting', delayMs: 400, attempt: 3 },
+  ]);
 });
 
 test('starts optional websocket heartbeat after subscribe', () => {

@@ -3,7 +3,7 @@
 ## Components
 
 - `config`: reads JSON config and environment overrides.
-- `misskeyStream`: owns WebSocket connection, channel subscription, event dispatch, and reconnect loop.
+- `misskeyStream`: owns WebSocket connection, channel subscription, event dispatch, reconnect loop, and token-safe connection status events.
 - `misskeyChatHistory`: reads recent room messages from `chat/messages/room-timeline` and feeds them through the same pipeline as live events.
 - `message`: normalizes unknown Misskey payloads into sender/content fields.
 - `matcher`: checks sender and content rules.
@@ -53,6 +53,7 @@ Expected behavior:
 - The service only imports a key after validation succeeds.
 - Remote Misskey and validation endpoints must use HTTPS. Loopback HTTP is allowed for local Misskey or Meta API development.
 - Startup config validation checks required fields, URL schemes, regex syntax, supported validation endpoints, output modes, and non-negative runtime numbers before opening network connections.
+- Misskey reconnect, heartbeat, history, and probe timing numbers are validated at startup so malformed runtime tuning fails before the listener opens a stream.
 - Saved output files are written with restrictive file permissions where the platform supports POSIX modes.
 - Codex auth updates are disabled unless `codexAuth` is configured, and writes are atomic.
 - Validation, Meta API, and probe requests use abort timeouts to avoid indefinite hangs.

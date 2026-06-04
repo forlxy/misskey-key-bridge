@@ -17,6 +17,18 @@ function logRuntimeError(error, context = {}) {
   console.error(`${prefix}: ${error?.message || String(error)}`);
 }
 
+function logRuntimeStatus(event) {
+  if (event.status === 'connecting') {
+    console.log(`stream connecting ${event.host} channels=${event.channels}`);
+  } else if (event.status === 'connected') {
+    console.log(`stream connected ${event.host} channels=${event.channels}`);
+  } else if (event.status === 'closed') {
+    console.log(`stream closed ${event.host}`);
+  } else if (event.status === 'reconnecting') {
+    console.log(`stream reconnecting attempt=${event.attempt} delayMs=${event.delayMs}`);
+  }
+}
+
 function formatFatalError(error) {
   return error?.message || String(error);
 }
@@ -90,6 +102,7 @@ async function main() {
 
   const stream = new MisskeyStream(config.misskey, handleEvent, {
     onError: logRuntimeError,
+    onStatus: logRuntimeStatus,
   });
 
   stream.start();
