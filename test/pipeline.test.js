@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { handleMisskeyEvent } from '../src/pipeline.js';
+
+const config = {
+  misskey: { eventTypes: ['messagingMessage'] },
+  match: { usernames: ['alice'], prefix: '/key', roomIds: ['room-1'] },
+  output: { path: 'unused', mode: 'overwrite' },
+  key: { extractRegex: '(sk-[A-Za-z0-9_\\-]{6,})' },
+  validation: { baseUrl: 'https://api.example.test' },
+  metapi: { baseUrl: 'http://127.0.0.1:4000', token: 'token' },
+  codexAuth: { path: 'unused', enabled: true },
+};
+
+test('runs save, validate, and import for matched message', async () => {
+  const events = [];
+  const result = await handleMisskeyEvent({
+    type: 'messagingMessage',
+    body: {
+      text: '/key sk-valid123',
+      roomId: 'room-1',
+      user: { id: 'u1', username: 'alice' },
+    },
+  }, config, {
+    saveMatchedContent: async (content) => events.push(['save', content]),
+    validateKey: async (key) => {
+      events.push(['validate', key]);
+      return { ok: true, status: 200 };
+    },
+    importKey: async (key) => {
+      events.push(['import', key]);
+      return { success: true, action: 'created' };
+    },
+    updateCodexAuthKey: async (key) => {
+      events.push(['codexAuth', key]);
+      return { path: 'unused' };
+    },
+  });
+
+  assert.equal(result.status, 'imported');
+  assert.deepEqual(events, [
+    ['save', '/key sk-valid123'],
+    ['validate', 'sk-valid123'],
+    ['import', 'sk-valid123'],
+    ['codexAuth', 'sk-valid123'],
+  ]);
+});
+
+test('ignores matching sender from another room', async () => {
+  const result = await handleMisskeyEvent({
+    type: 'messagingMessage',
+    body: {
+      text: '/key sk-valid123',
+      roomId: 'other-room',
+      user: { id: 'u1', username: 'alice' },
+    },
+  }, config);
+  assert.equal(result.status, 'unmatched');
+});
+
+test('ignores unrelated event type', async () => {
+  const result = await handleMisskeyEvent({ type: 'other', body: {} }, config);
+  assert.equal(result.status, 'ignored_event_type');
+});

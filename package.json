@@ -1,0 +1,14 @@
+{
+  "name": "misskey-key-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Monitor Misskey messages, save matched content, validate API keys, and import them into Meta API.",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test \"test/**/*.test.js\""
+  }
+}

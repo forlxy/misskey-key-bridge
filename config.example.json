@@ -1,0 +1,55 @@
+{
+  "misskey": {
+    "baseUrl": "https://example.misskey.local",
+    "token": "MISSKEY_TOKEN",
+    "channels": [
+      {
+        "id": "main",
+        "name": "main",
+        "params": {}
+      }
+    ],
+    "eventTypes": ["messagingMessage", "message", "chatMessage"],
+    "reconnectMs": 3000
+  },
+  "match": {
+    "roomIds": ["room-id"],
+    "senderIds": [],
+    "usernames": ["ls"],
+    "acct": [],
+    "prefix": null,
+    "contentRegex": "sk-"
+  },
+  "message": {
+    "contentPaths": ["body.text", "body.content", "body.message.text", "body.message.content", "text", "content"],
+    "senderPaths": ["body.user", "body.message.user", "user"],
+    "roomIdPaths": ["body.roomId", "body.message.roomId", "body.message.room.id", "body.room.id", "roomId", "room.id"]
+  },
+  "output": {
+    "path": "./data/latest-key.txt",
+    "mode": "overwrite"
+  },
+  "key": {
+    "extractRegex": "(sk-[A-Za-z0-9_\\-]{6,})"
+  },
+  "validation": {
+    "baseUrl": "https://ai2.hhhl.cc/v1",
+    "endpoint": "responses",
+    "model": "gpt-5.5",
+    "timeoutMs": 15000
+  },
+  "metapi": {
+    "baseUrl": "http://127.0.0.1:4000",
+    "token": "METAPI_MANAGEMENT_TOKEN",
+    "name": "Misskey imported key",
+    "groupName": "misskey",
+    "tags": ["misskey", "auto-import"],
+    "supportedModels": [],
+    "enabled": true
+  },
+  "codexAuth": {
+    "path": "%USERPROFILE%/.codex/auth.json",
+    "keyPath": "OPENAI_API_KEY",
+    "enabled": true
+  }
+}
