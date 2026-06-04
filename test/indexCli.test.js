@@ -5,10 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-function execNode(args) {
+function execNode(args, options = {}) {
   return new Promise((resolve) => {
     execFile(process.execPath, args, {
-      cwd: process.cwd(),
+      cwd: options.cwd || process.cwd(),
       env: { ...process.env, OPENAI_API_KEY: '' },
     }, (error, stdout, stderr) => {
       resolve({
@@ -44,7 +44,36 @@ test('publish check help exits cleanly', async () => {
   assert.equal(result.code, 0);
   assert.match(result.stdout, /Usage:/);
   assert.match(result.stdout, /verify:publish/);
+  assert.match(result.stdout, /package-lock root version/);
   assert.equal(result.stderr, '');
+});
+
+test('publish check rejects stale package lock version', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-publish-check-'));
+  await writeFile(join(dir, 'package.json'), JSON.stringify({
+    name: 'misskey-key-bridge',
+    version: '0.3.0',
+  }), 'utf8');
+  await writeFile(join(dir, 'package-lock.json'), JSON.stringify({
+    name: 'misskey-key-bridge',
+    version: '0.2.0',
+    lockfileVersion: 3,
+    packages: {
+      '': {
+        name: 'misskey-key-bridge',
+        version: '0.2.0',
+      },
+    },
+  }), 'utf8');
+
+  try {
+    const result = await execNode([join(process.cwd(), 'scripts/publish-check.mjs')], { cwd: dir });
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /package-lock version does not match package version/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('index config failures print a concise fatal message', async () => {

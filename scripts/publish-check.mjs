@@ -30,6 +30,7 @@ function printHelp() {
 
 Checks:
   clean git worktree
+  package-lock root version matches package version
   HEAD tag matches package version
   at least one git remote is configured`);
 }
@@ -41,8 +42,14 @@ async function main() {
   }
 
   const pkg = JSON.parse(await readFile('package.json', 'utf8'));
+  const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
   const expectedTag = `v${pkg.version}`;
   const failures = [];
+
+  const lockRoot = lock.packages?.[''];
+  if (lock.version !== pkg.version || lockRoot?.version !== pkg.version) {
+    failures.push('package-lock version does not match package version');
+  }
 
   const status = await runGit(['status', '--short']);
   if (status.stdout) failures.push('git worktree is not clean');
