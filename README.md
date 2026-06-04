@@ -77,4 +77,4 @@ npm run verify:release:real -- config.local.json 300000 5
 
 The normal local Meta API at `127.0.0.1:4000` may be stopped; `verify:real` is the bridge-managed real path for that case.
 
-`npm run verify:publish` checks that the worktree is clean, `package-lock.json` matches `package.json`, HEAD has the matching `vX.Y.Z` tag, and a git remote is configured. It does not push by itself.
+`npm run verify:publish` checks that the worktree is clean, `package-lock.json` matches `package.json`, `docs/release-X.Y.Z.md` exists, HEAD has the matching `vX.Y.Z` tag, and a git remote is configured. It does not push by itself.

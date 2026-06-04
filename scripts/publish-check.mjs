@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 
 function runGit(args) {
@@ -31,6 +31,7 @@ function printHelp() {
 Checks:
   clean git worktree
   package-lock root version matches package version
+  release notes exist for package version
   HEAD tag matches package version
   at least one git remote is configured`);
 }
@@ -44,11 +45,18 @@ async function main() {
   const pkg = JSON.parse(await readFile('package.json', 'utf8'));
   const lock = JSON.parse(await readFile('package-lock.json', 'utf8'));
   const expectedTag = `v${pkg.version}`;
+  const releaseNotesPath = `docs/release-${pkg.version}.md`;
   const failures = [];
 
   const lockRoot = lock.packages?.[''];
   if (lock.version !== pkg.version || lockRoot?.version !== pkg.version) {
     failures.push('package-lock version does not match package version');
+  }
+
+  try {
+    await access(releaseNotesPath);
+  } catch {
+    failures.push(`${releaseNotesPath} is missing`);
   }
 
   const status = await runGit(['status', '--short']);
