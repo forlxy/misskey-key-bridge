@@ -87,6 +87,7 @@ export function assertConfig(config) {
   validateNonNegativeNumber(config.metapi?.probeRetryMs, 'metapi.probeRetryMs', errors);
   validateNonNegativeNumber(config.metapi?.importRetries, 'metapi.importRetries', errors);
   validateNonNegativeNumber(config.metapi?.importRetryMs, 'metapi.importRetryMs', errors);
+  validateNonNegativeNumber(config.metapi?.preflightCacheMs, 'metapi.preflightCacheMs', errors);
   validateNonNegativeNumber(config.misskey?.historyConcurrency, 'misskey.historyConcurrency', errors);
   validateNonNegativeNumber(config.runtime?.eventQueue?.concurrency, 'runtime.eventQueue.concurrency', errors);
   validateNonNegativeNumber(config.runtime?.eventQueue?.maxQueued, 'runtime.eventQueue.maxQueued', errors);

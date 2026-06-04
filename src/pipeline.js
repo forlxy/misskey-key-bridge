@@ -22,6 +22,17 @@ export async function handleMisskeyEvent(event, config, deps = {}) {
   if (!key) return { status: 'saved_no_key' };
 
   const runExternalUpdate = async () => {
+    if (config.metapi?.preflightBeforeImport !== false && deps.metapiPreflight) {
+      const metapi = await deps.metapiPreflight();
+      if (!metapi.ok) {
+        return {
+          status: 'metapi_unavailable',
+          metapi,
+          keyMasked: maskKey(key),
+        };
+      }
+    }
+
     const validation = await (deps.validateKey || validateOpenAiCompatibleKey)(
       key,
       config.validation,

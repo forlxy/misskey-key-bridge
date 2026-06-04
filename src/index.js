@@ -7,6 +7,7 @@ import { createAsyncQueue } from './asyncQueue.js';
 import { scanConfiguredRooms } from './misskeyChatHistory.js';
 import { CLI_HELP, parseCliArgs } from './cliArgs.js';
 import { importConfiguredTestKey } from './importTestKey.js';
+import { createMetapiPreflight } from './metapiPreflight.js';
 
 const args = process.argv.slice(2);
 const { help, probe, scanOnce, importTestKey, scanLimit, configPath } = parseCliArgs(args);
@@ -42,6 +43,7 @@ async function main() {
   }
 
   const keyRegistry = createKeyRegistry(config.key?.dedupe || {});
+  const metapiPreflight = createMetapiPreflight(config);
   const eventQueue = createAsyncQueue({
     ...(config.runtime?.eventQueue || {}),
     onDrop: (error) => {
@@ -50,13 +52,18 @@ async function main() {
   });
 
   async function handleEvent(event) {
-    const result = await eventQueue.add(() => handleMisskeyEvent(event, config, { keyRegistry }));
+    const result = await eventQueue.add(() => handleMisskeyEvent(event, config, {
+      keyRegistry,
+      metapiPreflight,
+    }));
     if (result.status === 'imported') {
       console.log(`imported ${result.keyMasked}`);
     } else if (result.status === 'duplicate_key') {
       console.log(`duplicate ${result.keyMasked}: skipped external update`);
     } else if (result.status === 'invalid_key') {
       console.log(`invalid ${result.keyMasked}: ${result.validation?.message || result.validation?.status}`);
+    } else if (result.status === 'metapi_unavailable') {
+      console.log(`metapi unavailable ${result.keyMasked}: ${result.metapi?.message || 'preflight failed'}`);
     }
     return result;
   }

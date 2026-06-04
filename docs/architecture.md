@@ -10,6 +10,7 @@
 - `storage`: writes matched content in overwrite or append mode.
 - `keyExtractor`: extracts a candidate API key.
 - `keyValidator`: validates a key through an OpenAI-compatible Responses call by default, with a legacy chat completions option.
+- `metapiPreflight`: caches Meta API availability checks so runtime failures can stop before spending AI validation requests.
 - `metapiClient`: imports a validated key into Meta API.
 - `codexAuth`: writes a validated key into the local Codex `auth.json` when explicitly configured.
 - `asyncQueue`: bounds concurrent message processing so a burst of chat events cannot create unbounded external requests.
@@ -58,7 +59,8 @@ Expected behavior:
 - Request and queue wait timeout timers are unref'ed where the runtime supports it, so short-lived commands are not kept alive only by cleanup timers.
 - Probe reports include per-check duration so real runs show whether Misskey, validation, Meta API, or Codex auth is the slow leg.
 - Meta API import can retry transient request failures or temporary 408/429/5xx responses with `metapi.importRetries` / `metapi.importRetryMs`; the import endpoint is idempotent, so retrying does not create duplicate keys.
-- The direct import smoke command checks Meta API health before spending a real AI validation request unless `metapi.preflightBeforeImport` is set to `false`.
+- Runtime processing and the direct import smoke command check Meta API health before spending a real AI validation request unless `metapi.preflightBeforeImport` is set to `false`.
+- Runtime Meta API preflight results are cached with `metapi.preflightCacheMs` so repeated matching messages do not hammer a stopped local service.
 - Meta API probe checks `/api/desktop/health` before protected routes and can retry briefly with `metapi.probeRetries` / `metapi.probeRetryMs` while a local service starts.
 - Meta API authentication uses the same bearer token style as other Meta API management calls.
 - The runtime event queue can reject stale queued messages with `runtime.eventQueue.waitTimeoutMs`, which keeps recovery from processing an old backlog after a slow external dependency.
