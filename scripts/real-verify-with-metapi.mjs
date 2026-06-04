@@ -132,7 +132,48 @@ function runNode(args, env) {
   });
 }
 
-async function runInProcessChecks(options, env) {
+async function fetchJsonWithTimeout(fetchImpl, url, init, timeoutMs, label) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(new Error(`${label} timed out after ${timeoutMs}ms`)), timeoutMs);
+  try {
+    const response = await fetchImpl(url, { ...init, signal: controller.signal });
+    const text = await response.text();
+    let body;
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = { raw: text.slice(0, 300) };
+    }
+    return { response, body };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function probeMetapiAfterHealth(config, fetchImpl, healthPromise) {
+  const health = await healthPromise;
+  const metapi = config.metapi || {};
+  const baseUrl = new URL(metapi.baseUrl);
+  const timeoutMs = metapi.probeTimeoutMs || metapi.timeoutMs || 15000;
+  const listUrl = new URL('/api/downstream-keys', baseUrl);
+  const { response, body } = await fetchJsonWithTimeout(fetchImpl || globalThis.fetch, listUrl, {
+    headers: { authorization: `Bearer ${metapi.token}` },
+  }, timeoutMs, 'Meta API downstream key probe');
+  return {
+    name: 'metapi',
+    ok: response.ok && body.success !== false,
+    baseUrl: String(baseUrl),
+    healthStatus: 200,
+    attempts: health.attempts,
+    status: response.status,
+    downstreamPath: listUrl.pathname,
+    itemCount: Array.isArray(body.items) ? body.items.length : undefined,
+    message: body.message || body.raw,
+    readinessReused: true,
+  };
+}
+
+async function runInProcessChecks(options, env, healthPromise = null) {
   const previousEnv = {
     METAPI_BASE_URL: process.env.METAPI_BASE_URL,
     METAPI_TOKEN: process.env.METAPI_TOKEN,
@@ -144,7 +185,11 @@ async function runInProcessChecks(options, env) {
   try {
     const config = await loadConfig(options.configPath);
     assertConfig(config);
-    const metapiPreflight = createMetapiPreflight(config);
+    const metapiPreflight = createMetapiPreflight(config, healthPromise ? {
+      probeMetapi: async (probeConfig, fetchImpl) => {
+        return probeMetapiAfterHealth(probeConfig, fetchImpl, healthPromise);
+      },
+    } : {});
     const probeStartedAt = Date.now();
     const probeReport = await runRealProbe(config, { probeMetapi: metapiPreflight });
     const importStartedAt = Date.now();
@@ -207,6 +252,13 @@ async function runSubprocessChecks(options, env) {
     importTest: { ...importTest, report: parseLastJsonObject(importTest.stdout), stderr: importTest.stderr.trim() },
     scan: { ...scan, report: parseLastJsonObject(scan.stdout), stderr: scan.stderr.trim() },
   };
+}
+
+function settlePromise(promise) {
+  return promise.then(
+    (value) => ({ value }),
+    (error) => ({ error }),
+  );
 }
 
 function parseLastJsonObject(text) {
@@ -367,20 +419,23 @@ async function main() {
   };
 
   try {
-    let health;
-    try {
-      health = await waitForMetapi(baseUrl, metapi, options.timeoutMs);
-    } catch (error) {
+    const healthPromise = waitForMetapi(baseUrl, metapi, options.timeoutMs).catch((error) => {
       throw new Error(`${error?.message || String(error)}; pid=${metapi.pid}; port=${port}; stdout=${stdoutPath}; stderr=${stderrPath}`);
-    }
+    });
+    const checksCanOverlapStartup = templateExists && !options.subprocessChecks;
+    let checksPromise = checksCanOverlapStartup ? settlePromise(runInProcessChecks(options, env, healthPromise)) : null;
+    const health = await healthPromise;
     if (!existsSync(templateDbPath) && existsSync(metapiDbPath)) {
       await mkdir(cacheDir, { recursive: true });
       await copyFile(metapiDbPath, templateDbPath);
     }
-    const checks = options.subprocessChecks
-      ? await runSubprocessChecks(options, env)
-      : await runInProcessChecks(options, env);
-    const { probe, importTest, scan } = checks;
+    if (!checksPromise && !options.subprocessChecks) {
+      checksPromise = settlePromise(runInProcessChecks(options, env));
+    }
+    const checks = options.subprocessChecks ? await runSubprocessChecks(options, env) : await checksPromise;
+    if (checks.error) throw checks.error;
+    const checkResults = checks.value || checks;
+    const { probe, importTest, scan } = checkResults;
 
     const report = {
       ok: probe.code === 0 && importTest.code === 0 && scan.code === 0,
@@ -390,6 +445,7 @@ async function main() {
         healthReadyMs: health.readyMs,
         healthAttempts: health.attempts,
         readySource: health.readySource,
+        checksOverlappedStartup: checksCanOverlapStartup,
         startupStages: parseStartupStages(metapiStdout),
         stdoutPath,
         stderrPath,
