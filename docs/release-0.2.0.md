@@ -5,11 +5,11 @@
 - Monitor configured Misskey chat room messages from both live streaming and one-shot room timeline scans.
 - Match the configured sender and `sk-` content rule without logging full keys.
 - Save matched content locally, validate keys through OpenAI-compatible Responses, import valid keys into Meta API, and update configured Codex auth.
-- Bound runtime concurrency, stale queued events, duplicate successful key imports, Meta API preflight, idempotent Meta API import retries, unref'ed cleanup timers, and external request timeouts.
+- Bound runtime concurrency, stale queued events, duplicate successful key imports, Meta API preflight, idempotent Meta API import retries, startup config validation, unref'ed cleanup timers, and external request timeouts.
 
 ## Verification
 
-- `npm test`: 68 passed, 1 skipped on Windows ACL mode checks.
+- `npm test`: 73 passed, 1 skipped on Windows ACL mode checks.
 - `npm run scan -- config.local.json 5`: scanned 5 real room messages, all unmatched.
 - Real AI Responses check: `https://ai2.hhhl.cc/v1/responses` returned HTTP 200 with model `gpt-5.5`.
 - `npm run import-test -- config.local.json`: stopped at Meta API preflight and reported `ECONNREFUSED 127.0.0.1:4000` in structured JSON because the local Meta API service is not listening.

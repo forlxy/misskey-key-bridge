@@ -51,6 +51,7 @@ Expected behavior:
 - Full API keys are not printed.
 - The service only imports a key after validation succeeds.
 - Remote Misskey and validation endpoints must use HTTPS. Loopback HTTP is allowed for local Misskey or Meta API development.
+- Startup config validation checks required fields, URL schemes, regex syntax, supported validation endpoints, output modes, and non-negative runtime numbers before opening network connections.
 - Saved output files are written with restrictive file permissions where the platform supports POSIX modes.
 - Codex auth updates are disabled unless `codexAuth` is configured, and writes are atomic.
 - Validation, Meta API, and probe requests use abort timeouts to avoid indefinite hangs.
