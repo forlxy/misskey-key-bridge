@@ -77,6 +77,35 @@ async function waitForMetapi(baseUrl, child, timeoutMs) {
   throw new Error(`Meta API did not become healthy within ${timeoutMs}ms`);
 }
 
+function createListenSignal(child) {
+  let resolveSignal;
+  const signal = new Promise((resolve) => {
+    resolveSignal = resolve;
+  });
+  child.stdout.on('data', (chunk) => {
+    if (String(chunk).includes('[minimal-metapi] listen:end')) {
+      resolveSignal();
+    }
+  });
+  return signal;
+}
+
+async function waitForMinimalListen(child, listenSignal, timeoutMs) {
+  const startedAt = Date.now();
+  const result = await Promise.race([
+    listenSignal.then(() => 'listening'),
+    new Promise((resolveExit) => child.once('exit', () => resolveExit('exited'))),
+    sleep(timeoutMs).then(() => 'timeout'),
+  ]);
+  if (result === 'listening') {
+    return { attempts: 1, readyMs: Math.max(0, Date.now() - startedAt) };
+  }
+  if (result === 'exited') {
+    throw new Error(`Meta API exited before listen signal: exit=${child.exitCode} signal=${child.signalCode}`);
+  }
+  throw new Error(`Meta API did not emit listen signal within ${timeoutMs}ms`);
+}
+
 function runNode(args, env) {
   return new Promise((resolveRun) => {
     const child = spawn(process.execPath, args, {
@@ -136,23 +165,30 @@ async function writeMinimalMetapiServer(tempRoot, metapiRepo) {
   const migrateUrl = pathToFileURL(resolve(metapiRepo, 'dist', 'server', 'db', 'migrate.js')).href;
   const routeUrl = pathToFileURL(resolve(metapiRepo, 'dist', 'server', 'routes', 'api', 'downstreamApiKeys.js')).href;
   await writeFile(childPath, `import { createRequire } from 'node:module';
-import { runSqliteMigrations } from ${JSON.stringify(migrateUrl)};
-import { downstreamApiKeysRoutes } from ${JSON.stringify(routeUrl)};
 
 const require = createRequire(${JSON.stringify(metapiPackageUrl)});
 const Fastify = require('fastify');
+const startedAt = Date.now();
+function stage(name) {
+  console.log(\`[minimal-metapi] \${name} +\${Date.now() - startedAt}ms\`);
+}
 const port = Number(process.env.PORT || 0);
 const host = process.env.HOST || '127.0.0.1';
 const authToken = process.env.AUTH_TOKEN || '';
 if (!port) throw new Error('PORT is required');
 if (!authToken) throw new Error('AUTH_TOKEN is required');
 
-console.log('[minimal-metapi] migrate:start');
-runSqliteMigrations();
-console.log('[minimal-metapi] migrate:end');
+stage('migrate:start');
+if (process.env.BRIDGE_REAL_VERIFY_SKIP_MIGRATIONS === '1') {
+  stage('migrate:skipped');
+} else {
+  const { runSqliteMigrations } = await import(${JSON.stringify(migrateUrl)});
+  runSqliteMigrations();
+}
+stage('migrate:end');
 
 const app = Fastify({ logger: false });
-console.log('[minimal-metapi] fastify:created');
+stage('fastify:created');
 app.addHook('onRequest', async (request, reply) => {
   if (request.url === '/api/desktop/health') return;
   const authorization = request.headers.authorization || '';
@@ -161,9 +197,12 @@ app.addHook('onRequest', async (request, reply) => {
   }
 });
 app.get('/api/desktop/health', async () => ({ ok: true }));
-console.log('[minimal-metapi] routes:register:start');
+stage('routes:import:start');
+const { downstreamApiKeysRoutes } = await import(${JSON.stringify(routeUrl)});
+stage('routes:import:end');
+stage('routes:register:start');
 await app.register(downstreamApiKeysRoutes);
-console.log('[minimal-metapi] routes:register:end');
+stage('routes:register:end');
 
 let closing = false;
 async function shutdown() {
@@ -175,9 +214,9 @@ async function shutdown() {
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 
-console.log('[minimal-metapi] listen:start');
+stage('listen:start');
 await app.listen({ port, host });
-console.log(\`minimal metapi downstream-key server running on \${host}:\${port}\`);
+stage(\`listen:end \${host}:\${port}\`);
 `, 'utf8');
   return childPath;
 }
@@ -210,7 +249,8 @@ async function main() {
   const proxyToken = `bridge-real-proxy-${process.pid}-${Date.now()}`;
 
   await mkdir(metapiDataDir, { recursive: true });
-  if (existsSync(templateDbPath)) {
+  const templateExists = existsSync(templateDbPath);
+  if (templateExists) {
     await copyFile(templateDbPath, metapiDbPath);
   }
 
@@ -229,10 +269,12 @@ async function main() {
       METAPI_DISABLE_BACKGROUND_SERVICES: '1',
       METAPI_DEFER_STARTUP_ROUTE_REBUILD: '1',
       METAPI_FAST_SMOKE_STARTUP: '1',
+      BRIDGE_REAL_VERIFY_SKIP_MIGRATIONS: templateExists ? '1' : '0',
     },
     shell: false,
     windowsHide: true,
   });
+  const listenSignal = options.fullMetapi ? null : createListenSignal(metapi);
   metapi.stdout.pipe(createWriteStream(stdoutPath, { flags: 'a' }));
   metapi.stderr.pipe(createWriteStream(stderrPath, { flags: 'a' }));
 
@@ -245,7 +287,16 @@ async function main() {
   try {
     let health;
     try {
-      health = await waitForMetapi(baseUrl, metapi, options.timeoutMs);
+      if (listenSignal) {
+        health = await waitForMinimalListen(metapi, listenSignal, options.timeoutMs);
+        const response = await fetch(`${baseUrl}/api/desktop/health`);
+        const body = await response.json().catch(() => null);
+        if (response.status !== 200 || body?.ok !== true) {
+          throw new Error(`Meta API health failed after listen signal: status=${response.status}`);
+        }
+      } else {
+        health = await waitForMetapi(baseUrl, metapi, options.timeoutMs);
+      }
     } catch (error) {
       throw new Error(`${error?.message || String(error)}; pid=${metapi.pid}; port=${port}; stdout=${stdoutPath}; stderr=${stderrPath}`);
     }
