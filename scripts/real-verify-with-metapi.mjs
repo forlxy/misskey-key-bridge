@@ -5,6 +5,14 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import net from 'node:net';
+import { createAsyncQueue } from '../src/asyncQueue.js';
+import { assertConfig, loadConfig } from '../src/config.js';
+import { createKeyRegistry } from '../src/keyRegistry.js';
+import { importConfiguredTestKey } from '../src/importTestKey.js';
+import { scanConfiguredRooms } from '../src/misskeyChatHistory.js';
+import { createMetapiPreflight } from '../src/metapiPreflight.js';
+import { handleMisskeyEvent } from '../src/pipeline.js';
+import { runRealProbe } from '../src/realProbe.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -15,6 +23,7 @@ function parseArgs(argv) {
     timeoutMs: 180000,
     scanLimit: 5,
     fullMetapi: false,
+    subprocessChecks: false,
   };
   const positional = [];
   for (let i = 0; i < argv.length; i += 1) {
@@ -23,6 +32,7 @@ function parseArgs(argv) {
     else if (arg === '--timeout-ms') options.timeoutMs = Number(argv[++i] || options.timeoutMs);
     else if (arg === '--scan-limit') options.scanLimit = Number(argv[++i] || options.scanLimit);
     else if (arg === '--full-metapi') options.fullMetapi = true;
+    else if (arg === '--subprocess-checks') options.subprocessChecks = true;
     else if (!arg.startsWith('--')) positional.push(arg);
   }
   if (positional[0]) options.configPath = positional[0];
@@ -141,6 +151,83 @@ function runNode(args, env) {
       resolveRun({ code: null, signal: null, stdout, stderr, error: error.message, durationMs: Math.max(0, Date.now() - startedAt) });
     });
   });
+}
+
+async function runInProcessChecks(options, env) {
+  const previousEnv = {
+    METAPI_BASE_URL: process.env.METAPI_BASE_URL,
+    METAPI_TOKEN: process.env.METAPI_TOKEN,
+  };
+  Object.assign(process.env, {
+    METAPI_BASE_URL: env.METAPI_BASE_URL,
+    METAPI_TOKEN: env.METAPI_TOKEN,
+  });
+  try {
+    const config = await loadConfig(options.configPath);
+    assertConfig(config);
+    const metapiPreflight = createMetapiPreflight(config);
+    const probeStartedAt = Date.now();
+    const probeReport = await runRealProbe(config, { probeMetapi: metapiPreflight });
+    const importStartedAt = Date.now();
+    const importReport = await importConfiguredTestKey(config, { probeMetapi: metapiPreflight });
+    const scanStartedAt = Date.now();
+    const keyRegistry = createKeyRegistry(config.key?.dedupe || {});
+    const eventQueue = createAsyncQueue(config.runtime?.eventQueue || {});
+    const results = await scanConfiguredRooms(config, (event) => eventQueue.add(() => handleMisskeyEvent(event, config, {
+      keyRegistry,
+      metapiPreflight,
+    })), {
+      limit: options.scanLimit,
+      onError: () => {},
+    });
+    const counts = results.reduce((acc, item) => {
+      acc[item.status] = (acc[item.status] || 0) + 1;
+      return acc;
+    }, {});
+    const scanReport = {
+      scanned: results.length,
+      counts,
+      durationMs: Math.max(0, Date.now() - scanStartedAt),
+      queue: eventQueue.stats(),
+      metapiPreflight: metapiPreflight.stats(),
+    };
+    return {
+      probe: {
+        code: probeReport.ok ? 0 : 1,
+        durationMs: Math.max(0, Date.now() - probeStartedAt),
+        report: probeReport,
+        stderr: '',
+      },
+      importTest: {
+        code: importReport.ok ? 0 : 1,
+        durationMs: Math.max(0, Date.now() - importStartedAt),
+        report: importReport,
+        stderr: '',
+      },
+      scan: {
+        code: 0,
+        durationMs: scanReport.durationMs,
+        report: scanReport,
+        stderr: '',
+      },
+    };
+  } finally {
+    if (previousEnv.METAPI_BASE_URL === undefined) delete process.env.METAPI_BASE_URL;
+    else process.env.METAPI_BASE_URL = previousEnv.METAPI_BASE_URL;
+    if (previousEnv.METAPI_TOKEN === undefined) delete process.env.METAPI_TOKEN;
+    else process.env.METAPI_TOKEN = previousEnv.METAPI_TOKEN;
+  }
+}
+
+async function runSubprocessChecks(options, env) {
+  const probe = await runNode(['src/index.js', '--probe', options.configPath], env);
+  const importTest = await runNode(['src/index.js', '--import-test-key', options.configPath], env);
+  const scan = await runNode(['src/index.js', '--scan-once', options.configPath, String(options.scanLimit)], env);
+  return {
+    probe: { ...probe, report: parseLastJsonObject(probe.stdout), stderr: probe.stderr.trim() },
+    importTest: { ...importTest, report: parseLastJsonObject(importTest.stdout), stderr: importTest.stderr.trim() },
+    scan: { ...scan, report: parseLastJsonObject(scan.stdout), stderr: scan.stderr.trim() },
+  };
 }
 
 function parseLastJsonObject(text) {
@@ -321,9 +408,10 @@ async function main() {
       await mkdir(cacheDir, { recursive: true });
       await copyFile(metapiDbPath, templateDbPath);
     }
-    const probe = await runNode(['src/index.js', '--probe', options.configPath], env);
-    const importTest = await runNode(['src/index.js', '--import-test-key', options.configPath], env);
-    const scan = await runNode(['src/index.js', '--scan-once', options.configPath, String(options.scanLimit)], env);
+    const checks = options.subprocessChecks
+      ? await runSubprocessChecks(options, env)
+      : await runInProcessChecks(options, env);
+    const { probe, importTest, scan } = checks;
 
     const report = {
       ok: probe.code === 0 && importTest.code === 0 && scan.code === 0,
@@ -336,10 +424,11 @@ async function main() {
         stdoutPath,
         stderrPath,
       },
+      checkMode: options.subprocessChecks ? 'subprocess' : 'in-process',
       commands: {
-        probe: { exitCode: probe.code, durationMs: probe.durationMs, report: parseLastJsonObject(probe.stdout), stderr: probe.stderr.trim() },
-        importTest: { exitCode: importTest.code, durationMs: importTest.durationMs, report: parseLastJsonObject(importTest.stdout), stderr: importTest.stderr.trim() },
-        scan: { exitCode: scan.code, durationMs: scan.durationMs, report: parseLastJsonObject(scan.stdout), stderr: scan.stderr.trim() },
+        probe: { exitCode: probe.code, durationMs: probe.durationMs, report: probe.report, stderr: probe.stderr },
+        importTest: { exitCode: importTest.code, durationMs: importTest.durationMs, report: importTest.report, stderr: importTest.stderr },
+        scan: { exitCode: scan.code, durationMs: scan.durationMs, report: scan.report, stderr: scan.stderr },
       },
       durationMs: Math.max(0, Date.now() - startedAt),
     };

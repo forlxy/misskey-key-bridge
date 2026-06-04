@@ -280,11 +280,12 @@ export async function runRealProbe(config, deps = {}) {
   const fetchImpl = deps.fetch || globalThis.fetch;
   const WebSocketImpl = deps.WebSocketImpl || globalThis.WebSocket;
   const now = deps.now || Date.now;
+  const metapiProbe = deps.probeMetapi || probeMetapi;
   const startedAt = now();
   const checkFns = [
     ['misskey', () => probeMisskey(config, fetchImpl, { WebSocketImpl })],
     ['validation', () => probeValidation(config, fetchImpl)],
-    ['metapi', () => probeMetapi(config, fetchImpl)],
+    ['metapi', () => metapiProbe(config, fetchImpl)],
     ['codexAuth', () => probeCodexAuth(config)],
   ];
   const checks = await Promise.all(checkFns.map(async ([name, check]) => {

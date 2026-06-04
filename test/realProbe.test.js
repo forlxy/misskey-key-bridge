@@ -100,6 +100,52 @@ test('runs real probe checks with injected transport', async () => {
   assert.equal(calls.some((call) => call.url === 'https://api.example/v1/responses'), true);
 });
 
+test('runRealProbe accepts injected Meta API probe for shared preflight cache', async () => {
+  const calls = [];
+  const report = await runRealProbe({
+    misskey: {
+      baseUrl: 'https://misskey.example',
+      token: 'token',
+      channels: [],
+      probeStreaming: false,
+    },
+    match: {
+      roomIds: [],
+    },
+    validation: {
+      baseUrl: 'https://api.example/v1',
+      endpoint: 'responses',
+      model: 'gpt-5.5',
+      testKey: 'sk-valid123',
+    },
+    metapi: {
+      baseUrl: 'http://127.0.0.1:4000',
+      token: 'admin-token',
+    },
+    codexAuth: {
+      path: process.cwd(),
+    },
+  }, {
+    fetch: async (url) => {
+      if (String(url).endsWith('/api/i')) {
+        return new Response(JSON.stringify({ username: 'tester' }), { status: 200 });
+      }
+      if (String(url).endsWith('/responses')) {
+        return new Response(JSON.stringify({ id: 'resp_1' }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    },
+    probeMetapi: async (config) => {
+      calls.push(config.metapi.baseUrl);
+      return { name: 'metapi', ok: true, cached: true };
+    },
+  });
+
+  assert.equal(report.ok, true);
+  assert.deepEqual(calls, ['http://127.0.0.1:4000']);
+  assert.equal(report.checks.find((check) => check.name === 'metapi').cached, true);
+});
+
 test('reports Meta API health failures before protected route checks', async () => {
   const calls = [];
   const report = await runRealProbe({
