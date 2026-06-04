@@ -61,7 +61,7 @@ Expected behavior:
 - Saved output files are written with restrictive file permissions where the platform supports POSIX modes.
 - Codex auth updates are disabled unless `codexAuth` is configured, and writes are atomic.
 - Validation, Meta API, and probe requests use abort timeouts to avoid indefinite hangs.
-- Live Misskey Streaming connections use `misskey.connectTimeoutMs` to close a socket that never opens. WebSocket error events, failed channel subscriptions, and failed heartbeat sends also close the current socket and continue through the normal reconnect backoff instead of waiting for a later close event that may never arrive.
+- Live Misskey Streaming connections use `misskey.connectTimeoutMs` to close a socket that never opens. WebSocket constructor failures, WebSocket error events, failed channel subscriptions, failed heartbeat sends, and synchronous failures from a reconnect callback continue through the normal reconnect backoff instead of crashing the process or waiting for a later close event that may never arrive.
 - Request and queue wait timeout timers are unref'ed where the runtime supports it, so short-lived commands are not kept alive only by cleanup timers.
 - Probe reports include per-check duration so real runs show whether Misskey, validation, Meta API, or Codex auth is the slow leg.
 - Meta API import can retry transient request failures or temporary 408/429/5xx responses with `metapi.importRetries` / `metapi.importRetryMs`; the import endpoint is idempotent, so retrying does not create duplicate keys.

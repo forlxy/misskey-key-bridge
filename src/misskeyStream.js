@@ -66,7 +66,18 @@ export class MisskeyStream {
       host: url.host,
       channels: (this.config.channels || []).length,
     });
-    const socket = new this.WebSocketImpl(url);
+    let socket;
+    try {
+      socket = new this.WebSocketImpl(url);
+    } catch (error) {
+      this.onError(error);
+      this.onStatus({
+        status: 'closed',
+        host: url.host,
+      });
+      this.scheduleReconnect();
+      return null;
+    }
     this.socket = socket;
     this.startConnectTimer(socket, url.host);
     socket.addEventListener('open', () => {
@@ -231,7 +242,14 @@ export class MisskeyStream {
     });
     this.reconnectTimer = this.setTimeout(() => {
       this.reconnectTimer = null;
-      if (!this.closed) this.start();
+      if (!this.closed) {
+        try {
+          this.start();
+        } catch (error) {
+          this.onError(error);
+          this.scheduleReconnect();
+        }
+      }
     }, delay);
   }
 }

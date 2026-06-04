@@ -31,6 +31,12 @@ class FakeWebSocket {
   }
 }
 
+class ThrowingWebSocket {
+  constructor() {
+    throw new Error('constructor failed');
+  }
+}
+
 test('builds Misskey streaming websocket URL', () => {
   assert.equal(
     String(buildStreamingUrl('https://misskey.example', 'token')),
@@ -269,6 +275,72 @@ test('connection timeout closes stuck socket and schedules reconnect', () => {
   assert.deepEqual(statuses.filter((event) => event.status === 'closed'), [
     { status: 'closed', host: 'misskey.example' },
   ]);
+});
+
+test('websocket constructor failure schedules reconnect without throwing', () => {
+  const delays = [];
+  const errors = [];
+  const statuses = [];
+  const stream = new MisskeyStream({
+    baseUrl: 'https://misskey.example',
+    token: 'token',
+    channels: [],
+    reconnectMs: 100,
+    reconnectMaxMs: 500,
+    reconnectJitterRatio: 0,
+  }, async () => {}, {
+    WebSocketImpl: ThrowingWebSocket,
+    setTimeout: (handler, delay) => {
+      delays.push(delay);
+      return { handler };
+    },
+    clearTimeout: () => {},
+    onError: (error) => errors.push(error?.message || String(error)),
+    onStatus: (event) => statuses.push(event),
+  });
+
+  assert.equal(stream.start(), null);
+  assert.deepEqual(errors, ['constructor failed']);
+  assert.deepEqual(delays, [100]);
+  assert.deepEqual(statuses.filter((event) => event.status === 'closed'), [
+    { status: 'closed', host: 'misskey.example' },
+  ]);
+  assert.deepEqual(statuses.filter((event) => event.status === 'reconnecting'), [
+    { status: 'reconnecting', delayMs: 100, attempt: 1 },
+  ]);
+});
+
+test('reconnect timer catches synchronous start failures and keeps retrying', () => {
+  let attempts = 0;
+  const timers = [];
+  const errors = [];
+  const stream = new MisskeyStream({
+    baseUrl: 'https://misskey.example',
+    token: 'token',
+    channels: [],
+    reconnectMs: 100,
+    reconnectMaxMs: 500,
+    reconnectJitterRatio: 0,
+  }, async () => {}, {
+    WebSocketImpl: ThrowingWebSocket,
+    setTimeout: (handler, delay) => {
+      timers.push({ handler, delay });
+      return { handler };
+    },
+    clearTimeout: () => {},
+    onError: (error) => errors.push(error?.message || String(error)),
+  });
+  stream.start = () => {
+    attempts += 1;
+    throw new Error(`start failed ${attempts}`);
+  };
+
+  stream.scheduleReconnect();
+  timers[0].handler();
+
+  assert.equal(attempts, 1);
+  assert.deepEqual(errors, ['start failed 1']);
+  assert.deepEqual(timers.map((timer) => timer.delay), [100, 200]);
 });
 
 test('starts optional websocket heartbeat after subscribe', () => {

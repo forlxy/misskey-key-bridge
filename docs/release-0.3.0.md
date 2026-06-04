@@ -9,15 +9,15 @@
 
 ## Verification
 
-- Latest `npm run verify:release:real -- config.local.json 300000 5` passed the release gate: release, real verification, publish script syntax, 100 passed / 1 skipped unit tests, bridge-managed real verification, and `git diff --check`.
-- Latest `npm test` passed with 100 passed / 1 skipped unit tests after stream error, subscription send, and heartbeat send recovery checks.
+- Latest `npm run verify:release:real -- config.local.json 300000 5` passed the release gate: release, real verification, publish script syntax, 102 passed / 1 skipped unit tests, bridge-managed real verification, and `git diff --check`.
+- Latest `npm test` passed with 102 passed / 1 skipped unit tests after stream constructor failure and reconnect callback failure recovery checks.
 - After the stream lifecycle hardening, `npm test` passed with 91 passed / 1 skipped unit tests. Stream lifecycle tests cover stop/start reuse, stop-time socket detachment, and stale socket close events.
-- The latest real verification completed in 95798ms, made the temporary Meta API route healthy through HTTP polling in 86871ms, and overlapped independent checks while Meta API booted.
-- The latest child startup `listen:end` was 62954ms with migration skipped from the cached template, and the report kept that listen hint separate from final HTTP health readiness.
+- The latest real verification completed in 160485ms, made the temporary Meta API route healthy through HTTP polling in 141123ms, and overlapped independent checks while Meta API booted.
+- The latest child startup `listen:end` was 92449ms with migration skipped from the cached template, and the report kept that listen hint separate from final HTTP health readiness.
 - The probe leg started from the `stdout-listen` hint, checked the protected downstream-key list with `downstreamAttempts=1`, and finished successfully before the immediate import-test reused the same preflight cache.
-- Real AI Responses validation returned HTTP 200 through `https://ai2.hhhl.cc/v1/responses` with model `gpt-5.5`; the latest probe leg took 2234ms.
-- The latest bridge-managed scan read 5 real room messages in 754ms, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1.
-- `import-test` itself took 10ms internally with 0ms Meta API preflight from the shared cache, 0ms reused AI validation, 8ms import, and 2ms Codex auth update.
+- Real AI Responses validation returned HTTP 200 through `https://ai2.hhhl.cc/v1/responses` with model `gpt-5.5`; the latest probe leg took 1817ms.
+- The latest bridge-managed scan read 5 real room messages in 703ms, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1.
+- `import-test` itself took 10ms internally with 0ms Meta API preflight from the shared cache, 0ms reused AI validation, 6ms import, and 4ms Codex auth update.
 
 ## Known Operational Notes
 
@@ -26,7 +26,7 @@
 - The bridge-managed real verification path is the preferred local release gate when the normal local Meta API at `127.0.0.1:4000` is not listening.
 - Full sibling `metapi` runtime startup is still the dominant cost on this machine and has shown enough cold-start variance that the documented real verification timeout is 300000ms. The bridge runner narrows the route surface, skips repeated migrations when `.real-verify/metapi-empty-template.sqlite` exists, records the child `listen:end` hint, can begin protected-route checks from that hint, still waits for HTTP health for final readiness evidence, and reuses one Meta API preflight cache across probe/import/scan.
 - This repository has no remote configured yet, so push/release publication is unavailable until a private remote is added.
-- Live Misskey Streaming now has a configurable connect timeout and active recovery for socket error events, failed channel subscriptions, and failed heartbeat sends, so runtime recovery does not depend on a later close event.
+- Live Misskey Streaming now has a configurable connect timeout and active recovery for constructor failures, socket error events, failed channel subscriptions, failed heartbeat sends, and reconnect callback failures, so runtime recovery does not depend on a later close event.
 - `npm run verify:publish` also checks that the package lock root version matches `package.json`, so a version bump cannot be tagged with stale lockfile metadata.
 - `npm run verify:publish` checks that `docs/release-0.3.0.md` exists and names `Release 0.3.0` before push, so a version tag is not published with missing or stale release notes.
 - `npm run verify:publish` checks that the current Node runtime satisfies `package.json` engines before push, so publication cannot accidentally run under an unsupported Node major version.
