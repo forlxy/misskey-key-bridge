@@ -10,6 +10,23 @@ import { fetchRoomTimeline, timelineMessageToEvent } from './misskeyChatHistory.
 import { normalizeMisskeyEvent } from './message.js';
 import { messageMatches } from './matcher.js';
 
+async function mapWithConcurrency(items, concurrency, mapper) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+
+  async function worker() {
+    while (nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      results[index] = await mapper(items[index], index);
+    }
+  }
+
+  const workerCount = Math.min(Math.max(1, Math.trunc(Number(concurrency || 1))), items.length);
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return results;
+}
+
 async function fetchWithTimeout(fetchImpl, url, init = {}, timeoutMs = 15000, label = 'probe') {
   const timeout = createTimeoutSignal(timeoutMs, label);
   try {
@@ -50,25 +67,24 @@ export async function probeMisskey(config, fetchImpl = globalThis.fetch) {
   }
 
   const roomIds = config.match?.roomIds || [];
-  const roomChecks = [];
-  for (const roomId of roomIds.slice(0, 5)) {
+  const probeConcurrency = Math.max(1, Math.trunc(Number(misskey.probeConcurrency || 3)));
+  const roomChecks = await mapWithConcurrency(roomIds.slice(0, 5), probeConcurrency, async (roomId) => {
     const roomResponse = await fetchWithTimeout(fetchImpl, new URL('/api/chat/rooms/show', baseUrl), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ i: misskey.token, roomId }),
     }, probeTimeoutMs, 'Misskey room probe');
     const room = await readJsonResponse(roomResponse);
-    roomChecks.push({
+    return {
       roomId,
       ok: roomResponse.ok,
       status: roomResponse.status,
       isJoined: room.isJoined,
       namePresent: typeof room.name === 'string' && room.name.length > 0,
-    });
-  }
+    };
+  });
 
-  const historyChecks = [];
-  for (const roomId of roomIds.slice(0, 3)) {
+  const historyChecks = await mapWithConcurrency(roomIds.slice(0, 3), probeConcurrency, async (roomId) => {
     const messages = await fetchRoomTimeline(misskey, roomId, {
       limit: Math.min(20, Math.max(1, Number(misskey.historyProbeLimit || 5))),
       timeoutMs: probeTimeoutMs,
@@ -78,8 +94,8 @@ export async function probeMisskey(config, fetchImpl = globalThis.fetch) {
       const normalized = normalizeMisskeyEvent(timelineMessageToEvent(message, misskey.historyEventType || 'chatMessage'), config.message || {});
       if (messageMatches(normalized, config.match || {})) matched += 1;
     }
-    historyChecks.push({ roomId, fetched: messages.length, matched });
-  }
+    return { roomId, fetched: messages.length, matched };
+  });
 
   return result('misskey', true, {
     user: identity.username || identity.id || 'unknown',
@@ -131,19 +147,19 @@ export async function probeCodexAuth(config) {
 
 export async function runRealProbe(config, deps = {}) {
   const fetchImpl = deps.fetch || globalThis.fetch;
-  const checks = [];
-  for (const [name, check] of [
+  const checkFns = [
     ['misskey', () => probeMisskey(config, fetchImpl)],
     ['validation', () => probeValidation(config, fetchImpl)],
     ['metapi', () => probeMetapi(config, fetchImpl)],
     ['codexAuth', () => probeCodexAuth(config)],
-  ]) {
+  ];
+  const checks = await Promise.all(checkFns.map(async ([name, check]) => {
     try {
-      checks.push(await check());
+      return await check();
     } catch (error) {
-      checks.push(result(name, false, { message: error?.message || String(error) }));
+      return result(name, false, { message: error?.message || String(error) });
     }
-  }
+  }));
   return {
     ok: checks.every((check) => check.ok),
     checks,

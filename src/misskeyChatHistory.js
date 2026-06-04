@@ -75,23 +75,36 @@ export async function scanConfiguredRooms(config, handler, options = {}) {
   const limit = options.limit || config.misskey?.historyLimit || 20;
   const eventType = options.eventType || config.misskey?.historyEventType || 'chatMessage';
   const fetchImpl = options.fetch || globalThis.fetch;
+  const failFast = options.failFast ?? config.misskey?.historyFailFast ?? false;
+  const onError = options.onError || (() => {});
   const concurrency = normalizeConcurrency(
     options.concurrency ?? config.misskey?.historyConcurrency,
     4,
   );
   const perRoomResults = await mapWithConcurrency(roomIds, concurrency, async (roomId) => {
-    const messages = await fetchRoomTimeline(config.misskey, roomId, {
-      limit,
-      timeoutMs: options.timeoutMs,
-      untilId: options.untilId,
-      sinceId: options.sinceId,
-      signal: options.signal,
-    }, fetchImpl);
-    const results = [];
-    for (const message of messages.slice().reverse()) {
-      results.push(await handler(timelineMessageToEvent(message, eventType), { roomId, messageId: message.id }));
+    try {
+      const messages = await fetchRoomTimeline(config.misskey, roomId, {
+        limit,
+        timeoutMs: options.timeoutMs,
+        untilId: options.untilId,
+        sinceId: options.sinceId,
+        signal: options.signal,
+      }, fetchImpl);
+      const results = [];
+      for (const message of messages.slice().reverse()) {
+        results.push(await handler(timelineMessageToEvent(message, eventType), { roomId, messageId: message.id }));
+      }
+      return results;
+    } catch (error) {
+      if (failFast) throw error;
+      const result = {
+        status: 'scan_error',
+        roomId,
+        message: error?.message || String(error),
+      };
+      onError(error, { roomId });
+      return [result];
     }
-    return results;
   });
   return perRoomResults.flat();
 }

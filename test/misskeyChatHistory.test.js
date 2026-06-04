@@ -102,3 +102,50 @@ test('scans multiple rooms concurrently while preserving per-room order', async 
     { status: 'room-2:room-2-newest' },
   ]);
 });
+
+test('continues scanning other rooms when one room fails', async () => {
+  const errors = [];
+  const results = await scanConfiguredRooms({
+    misskey: {
+      baseUrl: 'https://misskey.example',
+      token: 'token',
+      historyConcurrency: 2,
+    },
+    match: {
+      roomIds: ['room-ok', 'room-fail'],
+    },
+  }, async (event, meta) => ({ status: `${meta.roomId}:${event.body.id}` }), {
+    onError: (error, meta) => errors.push([meta.roomId, error.message]),
+    fetch: async (url, init) => {
+      const roomId = JSON.parse(init.body).roomId;
+      if (roomId === 'room-fail') {
+        return new Response(JSON.stringify({ error: { message: 'room timed out' } }), { status: 504 });
+      }
+      return new Response(JSON.stringify([{ id: 'm1', text: 'ok' }]), { status: 200 });
+    },
+  });
+
+  assert.deepEqual(results, [
+    { status: 'room-ok:m1' },
+    { status: 'scan_error', roomId: 'room-fail', message: 'room timed out' },
+  ]);
+  assert.deepEqual(errors, [['room-fail', 'room timed out']]);
+});
+
+test('can fail fast on room scan errors', async () => {
+  await assert.rejects(
+    scanConfiguredRooms({
+      misskey: {
+        baseUrl: 'https://misskey.example',
+        token: 'token',
+        historyFailFast: true,
+      },
+      match: {
+        roomIds: ['room-fail'],
+      },
+    }, async () => ({ status: 'unused' }), {
+      fetch: async () => new Response(JSON.stringify({ message: 'fatal' }), { status: 500 }),
+    }),
+    /fatal/,
+  );
+});

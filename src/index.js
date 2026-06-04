@@ -5,10 +5,16 @@ import { runRealProbe } from './realProbe.js';
 import { createKeyRegistry } from './keyRegistry.js';
 import { createAsyncQueue } from './asyncQueue.js';
 import { scanConfiguredRooms } from './misskeyChatHistory.js';
-import { parseCliArgs } from './cliArgs.js';
+import { CLI_HELP, parseCliArgs } from './cliArgs.js';
 
 const args = process.argv.slice(2);
-const { probe, scanOnce, scanLimit, configPath } = parseCliArgs(args);
+const { help, probe, scanOnce, scanLimit, configPath } = parseCliArgs(args);
+
+if (help) {
+  console.log(CLI_HELP);
+  process.exit(0);
+}
+
 const config = await loadConfig(configPath);
 assertConfig(config);
 
@@ -19,7 +25,17 @@ if (probe) {
 }
 
 const keyRegistry = createKeyRegistry(config.key?.dedupe || {});
-const eventQueue = createAsyncQueue(config.runtime?.eventQueue || {});
+const eventQueue = createAsyncQueue({
+  ...(config.runtime?.eventQueue || {}),
+  onDrop: (error) => {
+    console.error(`event queue dropped an item: ${error.message}`);
+  },
+});
+
+function logRuntimeError(error, context = {}) {
+  const prefix = context.roomId ? `room ${context.roomId}` : 'runtime';
+  console.error(`${prefix}: ${error?.message || String(error)}`);
+}
 
 async function handleEvent(event) {
   const result = await eventQueue.add(() => handleMisskeyEvent(event, config, { keyRegistry }));
@@ -34,7 +50,10 @@ async function handleEvent(event) {
 }
 
 if (scanOnce) {
-  const results = await scanConfiguredRooms(config, handleEvent, { limit: scanLimit });
+  const results = await scanConfiguredRooms(config, handleEvent, {
+    limit: scanLimit,
+    onError: logRuntimeError,
+  });
   const counts = results.reduce((acc, item) => {
     acc[item.status] = (acc[item.status] || 0) + 1;
     return acc;
@@ -43,6 +62,8 @@ if (scanOnce) {
   process.exit(0);
 }
 
-const stream = new MisskeyStream(config.misskey, handleEvent);
+const stream = new MisskeyStream(config.misskey, handleEvent, {
+  onError: logRuntimeError,
+});
 
 stream.start();

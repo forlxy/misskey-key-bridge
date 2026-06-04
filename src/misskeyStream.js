@@ -14,27 +14,47 @@ export class MisskeyStream {
     this.onEvent = onEvent;
     this.WebSocketImpl = options.WebSocketImpl || globalThis.WebSocket;
     this.setTimeout = options.setTimeout || globalThis.setTimeout;
+    this.clearTimeout = options.clearTimeout || globalThis.clearTimeout;
+    this.setInterval = options.setInterval || globalThis.setInterval;
+    this.clearInterval = options.clearInterval || globalThis.clearInterval;
+    this.random = options.random || Math.random;
     this.shouldReconnect = options.shouldReconnect ?? true;
     this.onError = options.onError || (() => {});
     this.socket = null;
     this.closed = false;
+    this.reconnectAttempts = 0;
+    this.reconnectTimer = null;
+    this.pingTimer = null;
   }
 
   start() {
     if (!this.WebSocketImpl) throw new Error('WebSocket is not available in this Node runtime');
     const url = buildStreamingUrl(this.config.baseUrl, this.config.token);
+    this.clearReconnectTimer();
+    this.stopHeartbeat();
     this.socket = new this.WebSocketImpl(url);
-    this.socket.addEventListener('open', () => this.subscribe());
+    this.socket.addEventListener('open', () => {
+      this.reconnectAttempts = 0;
+      this.subscribe();
+      this.startHeartbeat();
+    });
     this.socket.addEventListener('message', (event) => {
       this.handleMessage(event).catch((error) => this.onError(error));
     });
-    this.socket.addEventListener('close', () => this.scheduleReconnect());
-    this.socket.addEventListener('error', () => {});
+    this.socket.addEventListener('close', () => {
+      this.stopHeartbeat();
+      this.scheduleReconnect();
+    });
+    this.socket.addEventListener('error', (event) => {
+      this.onError(event?.error || event);
+    });
     return this.socket;
   }
 
   stop() {
     this.closed = true;
+    this.clearReconnectTimer();
+    this.stopHeartbeat();
     this.socket?.close?.();
   }
 
@@ -71,10 +91,51 @@ export class MisskeyStream {
     }
   }
 
+  startHeartbeat() {
+    const intervalMs = Number(this.config.pingIntervalMs || 0);
+    if (!intervalMs || intervalMs <= 0 || !this.setInterval) return;
+    this.stopHeartbeat();
+    this.pingTimer = this.setInterval(() => {
+      try {
+        this.socket?.send?.(JSON.stringify({ type: 'ping' }));
+      } catch (error) {
+        this.onError(error);
+      }
+    }, intervalMs);
+  }
+
+  stopHeartbeat() {
+    if (this.pingTimer && this.clearInterval) {
+      this.clearInterval(this.pingTimer);
+    }
+    this.pingTimer = null;
+  }
+
+  clearReconnectTimer() {
+    if (this.reconnectTimer && this.clearTimeout) {
+      this.clearTimeout(this.reconnectTimer);
+    }
+    this.reconnectTimer = null;
+  }
+
+  getReconnectDelay() {
+    const baseMs = Math.max(0, Number(this.config.reconnectMs || 3000));
+    const maxMs = Math.max(baseMs, Number(this.config.reconnectMaxMs || baseMs));
+    const factor = Math.max(1, Number(this.config.reconnectFactor || 2));
+    const jitterRatio = Math.max(0, Math.min(1, Number(this.config.reconnectJitterRatio ?? 0.2)));
+    const exponentialDelay = Math.min(maxMs, baseMs * (factor ** this.reconnectAttempts));
+    const jitter = exponentialDelay * jitterRatio * this.random();
+    return Math.trunc(Math.min(maxMs, exponentialDelay + jitter));
+  }
+
   scheduleReconnect() {
     if (this.closed || !this.shouldReconnect) return;
-    this.setTimeout(() => {
+    const delay = this.getReconnectDelay();
+    this.reconnectAttempts += 1;
+    this.clearReconnectTimer();
+    this.reconnectTimer = this.setTimeout(() => {
+      this.reconnectTimer = null;
       if (!this.closed) this.start();
-    }, this.config.reconnectMs || 3000);
+    }, delay);
   }
 }

@@ -98,3 +98,75 @@ test('captures message handler errors without rejecting handleMessage', async ()
 
   assert.deepEqual(errors, ['import failed']);
 });
+
+test('backs off reconnect attempts with a bounded delay', () => {
+  FakeWebSocket.instances = [];
+  const delays = [];
+  const stream = new MisskeyStream({
+    baseUrl: 'https://misskey.example',
+    token: 'token',
+    channels: [],
+    reconnectMs: 100,
+    reconnectMaxMs: 500,
+    reconnectJitterRatio: 0,
+  }, async () => {}, {
+    WebSocketImpl: FakeWebSocket,
+    setTimeout: (handler, delay) => {
+      delays.push(delay);
+      return { handler };
+    },
+    clearTimeout: () => {},
+  });
+
+  const socket = stream.start();
+  socket.emit('close');
+  socket.emit('close');
+  socket.emit('close');
+
+  assert.deepEqual(delays, [100, 200, 400]);
+});
+
+test('starts optional websocket heartbeat after subscribe', () => {
+  FakeWebSocket.instances = [];
+  const intervalHandlers = [];
+  const stream = new MisskeyStream({
+    baseUrl: 'https://misskey.example',
+    token: 'token',
+    channels: [],
+    pingIntervalMs: 1000,
+  }, async () => {}, {
+    WebSocketImpl: FakeWebSocket,
+    shouldReconnect: false,
+    setInterval: (handler, interval) => {
+      intervalHandlers.push({ handler, interval });
+      return intervalHandlers.length;
+    },
+    clearInterval: () => {},
+  });
+
+  const socket = stream.start();
+  socket.emit('open');
+  intervalHandlers[0].handler();
+
+  assert.equal(intervalHandlers[0].interval, 1000);
+  assert.deepEqual(socket.sent[0], { type: 'ping' });
+});
+
+test('passes websocket errors to the configured error handler', () => {
+  FakeWebSocket.instances = [];
+  const errors = [];
+  const stream = new MisskeyStream({
+    baseUrl: 'https://misskey.example',
+    token: 'token',
+    channels: [],
+  }, async () => {}, {
+    WebSocketImpl: FakeWebSocket,
+    shouldReconnect: false,
+    onError: (error) => errors.push(error?.message || String(error)),
+  });
+
+  const socket = stream.start();
+  socket.emit('error', { error: new Error('socket failed') });
+
+  assert.deepEqual(errors, ['socket failed']);
+});

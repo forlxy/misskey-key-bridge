@@ -11,9 +11,16 @@
     ],
     "eventTypes": ["messagingMessage", "message", "chatMessage"],
     "reconnectMs": 3000,
+    "reconnectMaxMs": 30000,
+    "reconnectFactor": 2,
+    "reconnectJitterRatio": 0.2,
+    "pingIntervalMs": 30000,
     "historyLimit": 20,
     "historyProbeLimit": 5,
-    "historyTimeoutMs": 15000
+    "historyTimeoutMs": 15000,
+    "historyConcurrency": 4,
+    "historyFailFast": false,
+    "probeConcurrency": 3
   },
   "match": {
     "roomIds": ["room-id"],
