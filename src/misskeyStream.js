@@ -96,7 +96,9 @@ export class MisskeyStream {
     this.closed = true;
     this.clearReconnectTimer();
     this.stopHeartbeat();
-    this.socket?.close?.();
+    const socket = this.socket;
+    this.socket = null;
+    socket?.close?.();
   }
 
   subscribe() {

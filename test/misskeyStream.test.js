@@ -168,6 +168,36 @@ test('can restart the same stream instance after stop', () => {
   ]);
 });
 
+test('stop detaches the active socket before closing it', () => {
+  FakeWebSocket.instances = [];
+  const delays = [];
+  const statuses = [];
+  const stream = new MisskeyStream({
+    baseUrl: 'https://misskey.example',
+    token: 'token',
+    channels: [],
+    reconnectMs: 100,
+    reconnectJitterRatio: 0,
+  }, async () => {}, {
+    WebSocketImpl: FakeWebSocket,
+    setTimeout: (handler, delay) => {
+      delays.push(delay);
+      return { handler };
+    },
+    clearTimeout: () => {},
+    onStatus: (event) => statuses.push(event),
+  });
+
+  const socket = stream.start();
+  stream.stop();
+  socket.emit('close');
+
+  assert.equal(socket.closed, true);
+  assert.deepEqual(delays, []);
+  assert.equal(statuses.some((event) => event.status === 'closed'), false);
+  assert.equal(statuses.some((event) => event.status === 'reconnecting'), false);
+});
+
 test('ignores stale socket close events after a newer socket starts', () => {
   FakeWebSocket.instances = [];
   const delays = [];

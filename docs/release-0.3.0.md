@@ -9,14 +9,14 @@
 
 ## Verification
 
-- `npm run verify:release:real -- config.local.json 300000 5` passed the release gate: release, real verification, and publish script syntax; 90 passed / 1 skipped unit tests; bridge-managed real verification; and `git diff --check`.
-- After the stream lifecycle hardening, `npm test` passed with 90 passed / 1 skipped unit tests. Stream lifecycle tests cover stop/start reuse and stale socket close events.
-- The real verification completed in 59796ms, made the temporary Meta API route healthy through HTTP polling in 55866ms, and overlapped independent checks while Meta API booted.
-- The latest child startup `listen:end` was 42493ms with migration skipped from the cached template, and the report kept that listen hint separate from final HTTP health readiness.
+- `npm run verify:release:real -- config.local.json 300000 5` passed the release gate: release, real verification, and publish script syntax; 91 passed / 1 skipped unit tests; bridge-managed real verification; and `git diff --check`.
+- After the stream lifecycle hardening, `npm test` passed with 91 passed / 1 skipped unit tests. Stream lifecycle tests cover stop/start reuse, stop-time socket detachment, and stale socket close events.
+- The real verification completed in 106846ms, made the temporary Meta API route healthy through HTTP polling in 102556ms, and overlapped independent checks while Meta API booted.
+- The latest child startup `listen:end` was 89332ms with migration skipped from the cached template, and the report kept that listen hint separate from final HTTP health readiness.
 - The probe leg started from the `stdout-listen` hint, checked the protected downstream-key list with `downstreamAttempts=1`, and finished successfully before the immediate import-test reused the same preflight cache.
-- Real AI Responses validation returned HTTP 200 through `https://ai2.hhhl.cc/v1/responses` with model `gpt-5.5`; this probe leg took 1794ms.
-- The latest bridge-managed scan read 5 real room messages in 704ms, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1.
-- `import-test` itself took 13ms internally with 0ms Meta API preflight from the shared cache, 0ms reused AI validation, 10ms import, and 3ms Codex auth update.
+- Real AI Responses validation returned HTTP 200 through `https://ai2.hhhl.cc/v1/responses` with model `gpt-5.5`; this probe leg took 1879ms.
+- The latest bridge-managed scan read 5 real room messages in 753ms, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1.
+- `import-test` itself took 11ms internally with 0ms Meta API preflight from the shared cache, 0ms reused AI validation, 8ms import, and 3ms Codex auth update.
 
 ## Known Operational Notes
 
