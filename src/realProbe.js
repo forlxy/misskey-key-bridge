@@ -160,7 +160,7 @@ export async function probeMisskey(config, fetchImpl = globalThis.fetch, options
 
   const roomIds = config.match?.roomIds || [];
   const probeConcurrency = Math.max(1, Math.trunc(Number(misskey.probeConcurrency || 3)));
-  const roomChecks = await mapWithConcurrency(roomIds.slice(0, 5), probeConcurrency, async (roomId) => {
+  const roomChecksPromise = mapWithConcurrency(roomIds.slice(0, 5), probeConcurrency, async (roomId) => {
     const roomResponse = await fetchWithTimeout(fetchImpl, new URL('/api/chat/rooms/show', baseUrl), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -176,7 +176,7 @@ export async function probeMisskey(config, fetchImpl = globalThis.fetch, options
     };
   });
 
-  const historyChecks = await mapWithConcurrency(roomIds.slice(0, 3), probeConcurrency, async (roomId) => {
+  const historyChecksPromise = mapWithConcurrency(roomIds.slice(0, 3), probeConcurrency, async (roomId) => {
     const messages = await fetchRoomTimeline(misskey, roomId, {
       limit: Math.min(20, Math.max(1, Number(misskey.historyProbeLimit || 5))),
       timeoutMs: probeTimeoutMs,
@@ -188,9 +188,14 @@ export async function probeMisskey(config, fetchImpl = globalThis.fetch, options
     }
     return { roomId, fetched: messages.length, matched };
   });
-  const streamCheck = misskey.probeStreaming === false
+  const streamCheckPromise = misskey.probeStreaming === false
     ? { ok: true, skipped: true, message: 'disabled by misskey.probeStreaming=false' }
-    : await probeStreamingConnection(misskey, options);
+    : probeStreamingConnection(misskey, options);
+  const [roomChecks, historyChecks, streamCheck] = await Promise.all([
+    roomChecksPromise,
+    historyChecksPromise,
+    streamCheckPromise,
+  ]);
 
   return result('misskey', streamCheck.ok, {
     user: identity.username || identity.id || 'unknown',

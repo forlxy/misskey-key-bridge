@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { runRealProbe } from '../src/realProbe.js';
+import { probeMisskey, runRealProbe } from '../src/realProbe.js';
 
 class OpenWebSocket {
   constructor(url) {
@@ -144,6 +144,73 @@ test('runRealProbe accepts injected Meta API probe for shared preflight cache', 
   assert.equal(report.ok, true);
   assert.deepEqual(calls, ['http://127.0.0.1:4000']);
   assert.equal(report.checks.find((check) => check.name === 'metapi').cached, true);
+});
+
+test('Misskey probe starts stream check without waiting for room and history checks', async () => {
+  let roomResolve;
+  let historyResolve;
+  let streamStarted = false;
+  let streamInstance;
+  class DeferredOpenWebSocket {
+    constructor() {
+      streamStarted = true;
+      streamInstance = this;
+      this.listeners = new Map();
+    }
+
+    addEventListener(type, handler) {
+      this.listeners.set(type, handler);
+    }
+
+    send() {}
+
+    close() {}
+  }
+
+  const probe = probeMisskey({
+    misskey: {
+      baseUrl: 'https://misskey.example',
+      token: 'misskey-token',
+      channels: [{ id: 'main', name: 'main' }],
+    },
+    match: {
+      roomIds: ['room-1'],
+    },
+  }, async (url) => {
+    if (String(url).endsWith('/api/i')) {
+      return new Response(JSON.stringify({ id: 'u1', username: 'alice' }), { status: 200 });
+    }
+    if (String(url).endsWith('/api/chat/rooms/show')) {
+      return await new Promise((resolve) => {
+        roomResolve = () => resolve(new Response(JSON.stringify({ name: 'room', isJoined: true }), { status: 200 }));
+      });
+    }
+    if (String(url).endsWith('/api/chat/messages/room-timeline')) {
+      return await new Promise((resolve) => {
+        historyResolve = () => resolve(new Response(JSON.stringify([]), { status: 200 }));
+      });
+    }
+    throw new Error(`unexpected URL ${url}`);
+  }, {
+    WebSocketImpl: DeferredOpenWebSocket,
+  });
+
+  try {
+    for (let i = 0; (!roomResolve || !historyResolve) && i < 20; i += 1) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    assert.equal(Boolean(roomResolve), true);
+    assert.equal(Boolean(historyResolve), true);
+    assert.equal(streamStarted, true);
+  } finally {
+    roomResolve?.();
+    historyResolve?.();
+    streamInstance?.listeners.get('open')?.({});
+  }
+
+  const report = await probe;
+  assert.equal(report.ok, true);
+  assert.equal(report.streamCheck.ok, true);
 });
 
 test('reports Meta API health failures before protected route checks', async () => {

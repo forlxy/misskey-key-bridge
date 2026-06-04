@@ -5,16 +5,16 @@
 - Monitor configured Misskey chat room messages from both live streaming and one-shot room timeline scans.
 - Match the configured sender and `sk-` content rule without logging full keys.
 - Save matched content locally, validate keys through OpenAI-compatible Responses, import valid keys into Meta API, and update configured Codex auth.
-- Bound runtime concurrency, stale queued events, duplicate successful key imports, recovery-sensitive cached and coalesced runtime Meta API preflight, idempotent Meta API import retries, startup config validation, token-safe stream status logs, concise fatal CLI errors, probe/import/scan timing, unref'ed cleanup timers, and external request timeouts.
+- Bound runtime concurrency, stale queued events, duplicate successful key imports, recovery-sensitive cached and coalesced runtime Meta API preflight, idempotent Meta API import retries, startup config validation, token-safe stream status logs, concurrent Misskey probe sub-checks, concise fatal CLI errors, probe/import/scan timing, unref'ed cleanup timers, and external request timeouts.
 
 ## Verification
 
-- `npm test`: 83 passed, 1 skipped on Windows ACL mode checks.
-- `npm run scan -- config.local.json 5`: scanned 5 real room messages in 751ms during the latest real verification, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1.
-- Real AI Responses check: `https://ai2.hhhl.cc/v1/responses` returned HTTP 200 with model `gpt-5.5`; this probe leg took 2224ms in the latest bridge-managed real verification.
+- `npm test`: 84 passed, 1 skipped on Windows ACL mode checks.
+- `npm run scan -- config.local.json 5`: scanned 5 real room messages in 713ms during the latest real verification, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1.
+- Real AI Responses check: `https://ai2.hhhl.cc/v1/responses` returned HTTP 200 with model `gpt-5.5`; this probe leg took 4296ms in the latest bridge-managed real verification.
 - `npm run import-test -- config.local.json`: stopped at Meta API preflight in 27ms and reported `ECONNREFUSED 127.0.0.1:4000` in structured JSON because the local Meta API service is not listening.
 - Current bridge probe passes Misskey identity, room, history, Streaming connection with 1 configured channel subscription, AI Responses, and Codex auth. Meta API is not currently verified because `http://127.0.0.1:4000/api/desktop/health` is not reachable on this machine; the latest local Meta API probe leg failed in 41ms.
-- `npm run verify:real -- config.local.json 180000 5` passed in in-process check mode against a sibling Meta API downstream-key route process on `127.0.0.1:49100`: probe passed, import-test created the downstream key, Codex auth updated, and scan completed. The latest structured report took 66905ms overall, made the temporary Meta API route healthy through HTTP polling in 59909ms, and showed child startup `listen:end` at 28534ms with migration skipped from the cached template. `import-test` itself took 1118ms with 0ms Meta API preflight from the shared cache, 1106ms AI validation, 9ms import, and 3ms Codex auth update.
+- `npm run verify:real -- config.local.json 180000 5` passed in in-process check mode against a sibling Meta API downstream-key route process on `127.0.0.1:49100`: probe passed, import-test created the downstream key, Codex auth updated, and scan completed. Recent structured reports vary with sibling Meta API cold-start cost: the previous run completed in 66905ms, while the latest completed in 131671ms and made the temporary Meta API route healthy through HTTP polling in 121372ms. The latest child startup `listen:end` was 68562ms with migration skipped from the cached template. `import-test` itself took 1274ms with 0ms Meta API preflight from the shared cache, 1259ms AI validation, 11ms import, and 4ms Codex auth update.
 
 ## Known Operational Notes
 
