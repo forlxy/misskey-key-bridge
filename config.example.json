@@ -61,6 +61,8 @@
     "supportedModels": [],
     "enabled": true,
     "timeoutMs": 15000,
+    "importRetries": 0,
+    "importRetryMs": 500,
     "probeTimeoutMs": 15000,
     "probeRetries": 2,
     "probeRetryMs": 1000

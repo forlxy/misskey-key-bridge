@@ -52,6 +52,20 @@ function result(name, ok, details = {}) {
   return { name, ok, ...details };
 }
 
+function formatErrorMessage(error) {
+  const message = error?.message || String(error);
+  const cause = error?.cause;
+  if (!cause) return message;
+  const causeParts = [
+    cause.code,
+    cause.address && cause.port ? `${cause.address}:${cause.port}` : undefined,
+  ].filter(Boolean);
+  if (cause.message && !causeParts.some((part) => cause.message.includes(part))) {
+    causeParts.push(cause.message);
+  }
+  return causeParts.length > 0 ? `${message} (${causeParts.join(' ')})` : message;
+}
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, Math.max(0, Number(ms || 0))));
 }
@@ -158,7 +172,7 @@ export async function probeMetapi(config, fetchImpl = globalThis.fetch) {
       baseUrl: String(baseUrl),
       healthPath: healthUrl.pathname,
       attempts: healthProbe.attempts,
-      message: healthProbe.error?.message || String(healthProbe.error),
+      message: formatErrorMessage(healthProbe.error),
     });
   }
   const healthResponse = healthProbe.response;

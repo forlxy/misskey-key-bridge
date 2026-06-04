@@ -105,6 +105,48 @@ test('reports Meta API health failures before protected route checks', async () 
   assert.equal(calls.some((url) => url.endsWith('/api/downstream-keys')), false);
 });
 
+test('reports Meta API health request failure causes', async () => {
+  const report = await runRealProbe({
+    misskey: {
+      baseUrl: 'https://misskey.example',
+      token: 'misskey-token',
+    },
+    match: {
+      roomIds: [],
+    },
+    validation: {
+      baseUrl: 'https://api.example/v1',
+      endpoint: 'responses',
+      model: 'gpt-5.5',
+      testKey: 'sk-valid123',
+    },
+    metapi: {
+      baseUrl: 'http://127.0.0.1:4000',
+      token: 'admin-token',
+    },
+  }, {
+    fetch: async (url) => {
+      if (String(url).endsWith('/api/i')) {
+        return new Response(JSON.stringify({ id: 'u1', username: 'alice' }), { status: 200 });
+      }
+      if (String(url).endsWith('/v1/responses')) {
+        return new Response(JSON.stringify({ id: 'resp-1' }), { status: 200 });
+      }
+      if (String(url).endsWith('/api/desktop/health')) {
+        throw new Error('fetch failed', {
+          cause: { code: 'ECONNREFUSED', address: '127.0.0.1', port: 4000 },
+        });
+      }
+      throw new Error(`unexpected URL ${url}`);
+    },
+  });
+
+  const metapi = report.checks.find((check) => check.name === 'metapi');
+  assert.equal(report.ok, false);
+  assert.equal(metapi.ok, false);
+  assert.equal(metapi.message, 'fetch failed (ECONNREFUSED 127.0.0.1:4000)');
+});
+
 test('retries Meta API health before protected route checks', async () => {
   const calls = [];
   const report = await runRealProbe({
