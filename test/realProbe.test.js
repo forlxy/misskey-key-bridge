@@ -2,6 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runRealProbe } from '../src/realProbe.js';
 
+class OpenWebSocket {
+  constructor(url) {
+    this.url = String(url);
+    this.listeners = new Map();
+    queueMicrotask(() => this.listeners.get('open')?.({}));
+  }
+
+  addEventListener(type, handler) {
+    this.listeners.set(type, handler);
+  }
+
+  close() {}
+}
+
 test('runs real probe checks with injected transport', async () => {
   const calls = [];
   const report = await runRealProbe({
@@ -26,6 +40,7 @@ test('runs real probe checks with injected transport', async () => {
       path: process.cwd(),
     },
   }, {
+    WebSocketImpl: OpenWebSocket,
     fetch: async (url, init = {}) => {
       calls.push({ url: String(url), init });
       if (String(url).endsWith('/api/i')) {
@@ -59,6 +74,9 @@ test('runs real probe checks with injected transport', async () => {
   assert.equal(report.ok, true);
   assert.equal(typeof report.durationMs, 'number');
   assert.deepEqual(report.checks.map((check) => check.name), ['misskey', 'validation', 'metapi', 'codexAuth']);
+  assert.equal(report.checks.find((check) => check.name === 'misskey').streamCheck.ok, true);
+  assert.equal(report.checks.find((check) => check.name === 'misskey').streamCheck.host, 'misskey.example');
+  assert.equal(JSON.stringify(report.checks.find((check) => check.name === 'misskey').streamCheck).includes('misskey-token'), false);
   assert.equal(report.checks.every((check) => typeof check.durationMs === 'number'), true);
   assert.equal(calls.some((call) => call.url === 'https://api.example/v1/responses'), true);
 });
@@ -84,6 +102,7 @@ test('reports Meta API health failures before protected route checks', async () 
       token: 'admin-token',
     },
   }, {
+    WebSocketImpl: OpenWebSocket,
     fetch: async (url) => {
       calls.push(String(url));
       if (String(url).endsWith('/api/i')) {
@@ -127,6 +146,7 @@ test('reports Meta API health request failure causes', async () => {
       token: 'admin-token',
     },
   }, {
+    WebSocketImpl: OpenWebSocket,
     fetch: async (url) => {
       if (String(url).endsWith('/api/i')) {
         return new Response(JSON.stringify({ id: 'u1', username: 'alice' }), { status: 200 });
@@ -175,6 +195,7 @@ test('retries Meta API health before protected route checks', async () => {
       path: process.cwd(),
     },
   }, {
+    WebSocketImpl: OpenWebSocket,
     fetch: async (url) => {
       calls.push(String(url));
       if (String(url).endsWith('/api/i')) {

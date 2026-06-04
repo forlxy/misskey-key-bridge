@@ -39,6 +39,51 @@ async function fetchWithTimeout(fetchImpl, url, init = {}, timeoutMs = 15000, la
   }
 }
 
+async function probeStreamingConnection(misskey, options = {}) {
+  const WebSocketImpl = options.WebSocketImpl;
+  if (!WebSocketImpl) {
+    return { ok: false, message: 'WebSocket is not available in this Node runtime' };
+  }
+  const timeoutMs = misskey.streamProbeTimeoutMs || misskey.probeTimeoutMs || 15000;
+  const timeout = createTimeoutSignal(timeoutMs, 'Misskey streaming probe');
+  const url = buildStreamingUrl(misskey.baseUrl, misskey.token);
+  let socket;
+
+  try {
+    return await new Promise((resolve) => {
+      let settled = false;
+      function finish(report) {
+        if (settled) return;
+        settled = true;
+        timeout.clear();
+        try {
+          socket?.close?.();
+        } catch {
+          // Closing a probe socket should not hide the probe result.
+        }
+        resolve({ host: url.host, ...report });
+      }
+
+      timeout.signal.addEventListener('abort', () => {
+        finish({ ok: false, message: timeout.signal.reason?.message || `Misskey streaming probe timed out after ${timeoutMs}ms` });
+      }, { once: true });
+
+      try {
+        socket = new WebSocketImpl(String(url));
+        socket.addEventListener('open', () => finish({ ok: true }));
+        socket.addEventListener('error', (event) => {
+          const error = event?.error || event;
+          finish({ ok: false, message: error?.message || String(error) });
+        });
+      } catch (error) {
+        finish({ ok: false, message: error?.message || String(error) });
+      }
+    });
+  } finally {
+    timeout.clear();
+  }
+}
+
 async function readJsonResponse(response) {
   const text = await response.text();
   try {
@@ -87,7 +132,7 @@ async function fetchHealthWithRetry(fetchImpl, url, timeoutMs, retries, retryMs)
   return { response: lastResponse, error: lastError, attempts };
 }
 
-export async function probeMisskey(config, fetchImpl = globalThis.fetch) {
+export async function probeMisskey(config, fetchImpl = globalThis.fetch, options = {}) {
   const misskey = config.misskey || {};
   const baseUrl = assertHttpsOrLoopbackUrl(misskey.baseUrl, 'misskey.baseUrl');
   const probeTimeoutMs = misskey.probeTimeoutMs || 15000;
@@ -131,12 +176,17 @@ export async function probeMisskey(config, fetchImpl = globalThis.fetch) {
     }
     return { roomId, fetched: messages.length, matched };
   });
+  const streamCheck = misskey.probeStreaming === false
+    ? { ok: true, skipped: true, message: 'disabled by misskey.probeStreaming=false' }
+    : await probeStreamingConnection(misskey, options);
 
-  return result('misskey', true, {
+  return result('misskey', streamCheck.ok, {
     user: identity.username || identity.id || 'unknown',
     streamHost: buildStreamingUrl(misskey.baseUrl, 'redacted').host,
+    streamCheck,
     roomChecks,
     historyChecks,
+    message: streamCheck.ok ? undefined : streamCheck.message,
   });
 }
 
@@ -216,10 +266,11 @@ export async function probeCodexAuth(config) {
 
 export async function runRealProbe(config, deps = {}) {
   const fetchImpl = deps.fetch || globalThis.fetch;
+  const WebSocketImpl = deps.WebSocketImpl || globalThis.WebSocket;
   const now = deps.now || Date.now;
   const startedAt = now();
   const checkFns = [
-    ['misskey', () => probeMisskey(config, fetchImpl)],
+    ['misskey', () => probeMisskey(config, fetchImpl, { WebSocketImpl })],
     ['validation', () => probeValidation(config, fetchImpl)],
     ['metapi', () => probeMetapi(config, fetchImpl)],
     ['codexAuth', () => probeCodexAuth(config)],

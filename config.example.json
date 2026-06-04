@@ -20,7 +20,8 @@
     "historyTimeoutMs": 15000,
     "historyConcurrency": 4,
     "historyFailFast": false,
-    "probeConcurrency": 3
+    "probeConcurrency": 3,
+    "streamProbeTimeoutMs": 15000
   },
   "match": {
     "roomIds": ["room-id"],

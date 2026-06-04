@@ -10,10 +10,10 @@
 ## Verification
 
 - `npm test`: 82 passed, 1 skipped on Windows ACL mode checks.
-- `npm run scan -- config.local.json 5`: scanned 5 real room messages in 857ms, all unmatched, queue dropped=0, Meta API preflight checks=0.
-- Real AI Responses check: `https://ai2.hhhl.cc/v1/responses` returned HTTP 200 with model `gpt-5.5`; this probe leg took 1946ms in the latest local run.
-- `npm run import-test -- config.local.json`: stopped at Meta API preflight in 35ms and reported `ECONNREFUSED 127.0.0.1:4000` in structured JSON because the local Meta API service is not listening.
-- Current bridge probe passes Misskey, history, AI Responses, and Codex auth. Meta API is not currently verified because `http://127.0.0.1:4000/api/desktop/health` is not reachable on this machine; the latest local Meta API probe leg failed in 32ms.
+- `npm run scan -- config.local.json 5`: scanned 5 real room messages in 842ms, all unmatched, queue dropped=0, Meta API preflight checks=0.
+- Real AI Responses check: `https://ai2.hhhl.cc/v1/responses` returned HTTP 200 with model `gpt-5.5`; this probe leg took 2968ms in the latest local run.
+- `npm run import-test -- config.local.json`: stopped at Meta API preflight in 27ms and reported `ECONNREFUSED 127.0.0.1:4000` in structured JSON because the local Meta API service is not listening.
+- Current bridge probe passes Misskey identity, room, history, Streaming short connection, AI Responses, and Codex auth. Meta API is not currently verified because `http://127.0.0.1:4000/api/desktop/health` is not reachable on this machine; the latest local Meta API probe leg failed in 43ms.
 
 ## Known Operational Notes
 

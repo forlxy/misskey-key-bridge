@@ -99,6 +99,7 @@ export function assertConfig(config) {
   validateNonNegativeNumber(config.misskey?.historyTimeoutMs, 'misskey.historyTimeoutMs', errors);
   validateNonNegativeNumber(config.misskey?.probeConcurrency, 'misskey.probeConcurrency', errors);
   validateNonNegativeNumber(config.misskey?.probeTimeoutMs, 'misskey.probeTimeoutMs', errors);
+  validateNonNegativeNumber(config.misskey?.streamProbeTimeoutMs, 'misskey.streamProbeTimeoutMs', errors);
   validateNonNegativeNumber(config.misskey?.historyConcurrency, 'misskey.historyConcurrency', errors);
   validateNonNegativeNumber(config.runtime?.eventQueue?.concurrency, 'runtime.eventQueue.concurrency', errors);
   validateNonNegativeNumber(config.runtime?.eventQueue?.maxQueued, 'runtime.eventQueue.maxQueued', errors);
