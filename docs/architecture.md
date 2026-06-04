@@ -28,7 +28,7 @@ Clients subscribe by sending a `connect` message with a channel name and local i
 
 For this deployment target, `POST /api/chat/rooms/show` was verified against `https://dc.hhhl.cc/` for the configured room, and the stream connection to `wss://dc.hhhl.cc/streaming` opens successfully with the provided access token. The main stream can be quiet when no relevant message is being sent, so room matching remains payload-based through configurable `roomIdPaths`.
 
-The target instance also exposes `POST /api/chat/messages/room-timeline`. Timeline messages use `text`, `fromUser`, and `toRoomId`, so the default normalization paths include those fields. `npm run scan -- config.local.json 5` can scan the latest five real messages and process matches through the same save, validation, Meta API, and Codex auth flow used by streaming events.
+The target instance also exposes `POST /api/chat/messages/room-timeline`. Timeline messages use `text`, `fromUser`, and `toRoomId`, so the default normalization paths include those fields. `npm run scan -- config.local.json 5` can scan the latest five real messages and process matches through the same save, validation, Meta API, and Codex auth flow used by streaming events. Scan output includes final queue statistics so backpressure, dropped events, and concurrency settings are visible in real one-shot verification.
 
 `npm run import-test -- config.local.json` is the direct real-import smoke path. It validates `OPENAI_API_KEY` or `validation.testKey`, imports that key into Meta API, and updates Codex auth according to config. It does not wait for a matching Misskey message.
 

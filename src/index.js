@@ -11,66 +11,82 @@ import { importConfiguredTestKey } from './importTestKey.js';
 const args = process.argv.slice(2);
 const { help, probe, scanOnce, importTestKey, scanLimit, configPath } = parseCliArgs(args);
 
-if (help) {
-  console.log(CLI_HELP);
-  process.exit(0);
-}
-
-const config = await loadConfig(configPath);
-assertConfig(config);
-
-if (probe) {
-  const report = await runRealProbe(config);
-  console.log(JSON.stringify(report, null, 2));
-  process.exit(report.ok ? 0 : 1);
-}
-
-if (importTestKey) {
-  const report = await importConfiguredTestKey(config);
-  console.log(JSON.stringify(report, null, 2));
-  process.exit(report.ok ? 0 : 1);
-}
-
-const keyRegistry = createKeyRegistry(config.key?.dedupe || {});
-const eventQueue = createAsyncQueue({
-  ...(config.runtime?.eventQueue || {}),
-  onDrop: (error) => {
-    console.error(`event queue dropped an item: ${error.message}`);
-  },
-});
-
 function logRuntimeError(error, context = {}) {
   const prefix = context.roomId ? `room ${context.roomId}` : 'runtime';
   console.error(`${prefix}: ${error?.message || String(error)}`);
 }
 
-async function handleEvent(event) {
-  const result = await eventQueue.add(() => handleMisskeyEvent(event, config, { keyRegistry }));
-  if (result.status === 'imported') {
-    console.log(`imported ${result.keyMasked}`);
-  } else if (result.status === 'duplicate_key') {
-    console.log(`duplicate ${result.keyMasked}: skipped external update`);
-  } else if (result.status === 'invalid_key') {
-    console.log(`invalid ${result.keyMasked}: ${result.validation?.message || result.validation?.status}`);
-  }
-  return result;
+function formatFatalError(error) {
+  return error?.message || String(error);
 }
 
-if (scanOnce) {
-  const results = await scanConfiguredRooms(config, handleEvent, {
-    limit: scanLimit,
+async function main() {
+  if (help) {
+    console.log(CLI_HELP);
+    return 0;
+  }
+
+  const config = await loadConfig(configPath);
+  assertConfig(config);
+
+  if (probe) {
+    const report = await runRealProbe(config);
+    console.log(JSON.stringify(report, null, 2));
+    return report.ok ? 0 : 1;
+  }
+
+  if (importTestKey) {
+    const report = await importConfiguredTestKey(config);
+    console.log(JSON.stringify(report, null, 2));
+    return report.ok ? 0 : 1;
+  }
+
+  const keyRegistry = createKeyRegistry(config.key?.dedupe || {});
+  const eventQueue = createAsyncQueue({
+    ...(config.runtime?.eventQueue || {}),
+    onDrop: (error) => {
+      console.error(`event queue dropped an item: ${error.message}`);
+    },
+  });
+
+  async function handleEvent(event) {
+    const result = await eventQueue.add(() => handleMisskeyEvent(event, config, { keyRegistry }));
+    if (result.status === 'imported') {
+      console.log(`imported ${result.keyMasked}`);
+    } else if (result.status === 'duplicate_key') {
+      console.log(`duplicate ${result.keyMasked}: skipped external update`);
+    } else if (result.status === 'invalid_key') {
+      console.log(`invalid ${result.keyMasked}: ${result.validation?.message || result.validation?.status}`);
+    }
+    return result;
+  }
+
+  if (scanOnce) {
+    const results = await scanConfiguredRooms(config, handleEvent, {
+      limit: scanLimit,
+      onError: logRuntimeError,
+    });
+    const counts = results.reduce((acc, item) => {
+      acc[item.status] = (acc[item.status] || 0) + 1;
+      return acc;
+    }, {});
+    console.log(JSON.stringify({ scanned: results.length, counts, queue: eventQueue.stats() }, null, 2));
+    return 0;
+  }
+
+  const stream = new MisskeyStream(config.misskey, handleEvent, {
     onError: logRuntimeError,
   });
-  const counts = results.reduce((acc, item) => {
-    acc[item.status] = (acc[item.status] || 0) + 1;
-    return acc;
-  }, {});
-  console.log(JSON.stringify({ scanned: results.length, counts }, null, 2));
-  process.exit(0);
+
+  stream.start();
+  return null;
 }
 
-const stream = new MisskeyStream(config.misskey, handleEvent, {
-  onError: logRuntimeError,
-});
-
-stream.start();
+main()
+  .then((exitCode) => {
+    if (typeof exitCode === 'number') process.exit(exitCode);
+  })
+  .catch((error) => {
+    console.error(`fatal: ${formatFatalError(error)}`);
+    process.exit(1);
+  });
