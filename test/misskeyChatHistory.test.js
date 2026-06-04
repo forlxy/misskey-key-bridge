@@ -49,3 +49,56 @@ test('scans configured rooms in chronological order', async () => {
   assert.deepEqual(seen, [['oldest', 'room-1'], ['newest', 'room-1']]);
   assert.deepEqual(results, [{ status: 'oldest' }, { status: 'newest' }]);
 });
+
+test('scans multiple rooms concurrently while preserving per-room order', async () => {
+  const requestedRooms = [];
+  let releaseFetches;
+  const bothRoomsRequested = new Promise((resolve) => {
+    releaseFetches = resolve;
+  });
+  const seen = [];
+
+  const resultsPromise = scanConfiguredRooms({
+    misskey: {
+      baseUrl: 'https://misskey.example',
+      token: 'token',
+      historyConcurrency: 2,
+    },
+    match: {
+      roomIds: ['room-1', 'room-2'],
+    },
+  }, async (event, meta) => {
+    seen.push([meta.roomId, event.body.id]);
+    return { status: `${meta.roomId}:${event.body.id}` };
+  }, {
+    fetch: async (url, init) => {
+      const roomId = JSON.parse(init.body).roomId;
+      requestedRooms.push(roomId);
+      if (requestedRooms.length === 2) releaseFetches();
+      await bothRoomsRequested;
+      return new Response(JSON.stringify([
+        { id: `${roomId}-newest`, text: '2' },
+        { id: `${roomId}-oldest`, text: '1' },
+      ]), { status: 200 });
+    },
+  });
+
+  await bothRoomsRequested;
+  assert.deepEqual(requestedRooms.sort(), ['room-1', 'room-2']);
+
+  const results = await resultsPromise;
+  assert.deepEqual(
+    seen.filter(([roomId]) => roomId === 'room-1').map(([, messageId]) => messageId),
+    ['room-1-oldest', 'room-1-newest'],
+  );
+  assert.deepEqual(
+    seen.filter(([roomId]) => roomId === 'room-2').map(([, messageId]) => messageId),
+    ['room-2-oldest', 'room-2-newest'],
+  );
+  assert.deepEqual(results, [
+    { status: 'room-1:room-1-oldest' },
+    { status: 'room-1:room-1-newest' },
+    { status: 'room-2:room-2-oldest' },
+    { status: 'room-2:room-2-newest' },
+  ]);
+});

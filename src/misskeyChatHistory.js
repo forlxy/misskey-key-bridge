@@ -44,13 +44,42 @@ export function timelineMessageToEvent(message, eventType = 'chatMessage') {
   };
 }
 
+function normalizeConcurrency(value, fallback = 4) {
+  const parsed = Number(value ?? fallback);
+  if (!Number.isFinite(parsed)) return Math.max(1, Math.trunc(Number(fallback)));
+  return Math.max(1, Math.trunc(parsed));
+}
+
+async function mapWithConcurrency(items, concurrency, mapper) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+
+  async function worker() {
+    while (nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      results[index] = await mapper(items[index], index);
+    }
+  }
+
+  const workers = Array.from(
+    { length: Math.min(concurrency, items.length) },
+    () => worker(),
+  );
+  await Promise.all(workers);
+  return results;
+}
+
 export async function scanConfiguredRooms(config, handler, options = {}) {
   const roomIds = Array.isArray(config.match?.roomIds) ? config.match.roomIds : [];
   const limit = options.limit || config.misskey?.historyLimit || 20;
   const eventType = options.eventType || config.misskey?.historyEventType || 'chatMessage';
   const fetchImpl = options.fetch || globalThis.fetch;
-  const results = [];
-  for (const roomId of roomIds) {
+  const concurrency = normalizeConcurrency(
+    options.concurrency ?? config.misskey?.historyConcurrency,
+    4,
+  );
+  const perRoomResults = await mapWithConcurrency(roomIds, concurrency, async (roomId) => {
     const messages = await fetchRoomTimeline(config.misskey, roomId, {
       limit,
       timeoutMs: options.timeoutMs,
@@ -58,9 +87,11 @@ export async function scanConfiguredRooms(config, handler, options = {}) {
       sinceId: options.sinceId,
       signal: options.signal,
     }, fetchImpl);
+    const results = [];
     for (const message of messages.slice().reverse()) {
       results.push(await handler(timelineMessageToEvent(message, eventType), { roomId, messageId: message.id }));
     }
-  }
-  return results;
+    return results;
+  });
+  return perRoomResults.flat();
 }
