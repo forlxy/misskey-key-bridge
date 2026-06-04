@@ -74,10 +74,18 @@ async function waitForMetapi(baseUrl, child, timeoutMs) {
       throw new Error(`Meta API exited before health passed: exit=${child.exitCode} signal=${child.signalCode}`);
     }
     try {
-      const response = await fetch(`${baseUrl}/api/desktop/health`);
-      const body = await response.json().catch(() => null);
-      if (response.status === 200 && body?.ok === true) {
-        return { attempts, readyMs: Date.now() - startedAt };
+      const remainingMs = Math.max(1, timeoutMs - (Date.now() - startedAt));
+      const attemptTimeout = Math.min(2000, remainingMs);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(new Error(`Meta API health probe timed out after ${attemptTimeout}ms`)), attemptTimeout);
+      try {
+        const response = await fetch(`${baseUrl}/api/desktop/health`, { signal: controller.signal });
+        const body = await response.json().catch(() => null);
+        if (response.status === 200 && body?.ok === true) {
+          return { attempts, readyMs: Date.now() - startedAt, readySource: 'health' };
+        }
+      } finally {
+        clearTimeout(timer);
       }
     } catch {
       // Service is still booting.
@@ -85,19 +93,6 @@ async function waitForMetapi(baseUrl, child, timeoutMs) {
     await sleep(Math.min(1000, 100 + attempts * 100));
   }
   throw new Error(`Meta API did not become healthy within ${timeoutMs}ms`);
-}
-
-function createListenSignal(child) {
-  let resolveSignal;
-  const signal = new Promise((resolve) => {
-    resolveSignal = resolve;
-  });
-  child.stdout.on('data', (chunk) => {
-    if (String(chunk).includes('[minimal-metapi] listen:end')) {
-      resolveSignal();
-    }
-  });
-  return signal;
 }
 
 function parseStartupStages(stdout) {
@@ -109,22 +104,6 @@ function parseStartupStages(stdout) {
     stages.push({ stage: match[1], elapsedMs: Number(match[2]) });
   }
   return stages;
-}
-
-async function waitForMinimalListen(child, listenSignal, timeoutMs) {
-  const startedAt = Date.now();
-  const result = await Promise.race([
-    listenSignal.then(() => 'listening'),
-    new Promise((resolveExit) => child.once('exit', () => resolveExit('exited'))),
-    sleep(timeoutMs).then(() => 'timeout'),
-  ]);
-  if (result === 'listening') {
-    return { attempts: 1, readyMs: Math.max(0, Date.now() - startedAt) };
-  }
-  if (result === 'exited') {
-    throw new Error(`Meta API exited before listen signal: exit=${child.exitCode} signal=${child.signalCode}`);
-  }
-  throw new Error(`Meta API did not emit listen signal within ${timeoutMs}ms`);
 }
 
 function runNode(args, env) {
@@ -378,7 +357,6 @@ async function main() {
   metapi.stdout.on('data', (chunk) => {
     metapiStdout += chunk;
   });
-  const listenSignal = options.fullMetapi ? null : createListenSignal(metapi);
   metapi.stdout.pipe(createWriteStream(stdoutPath, { flags: 'a' }));
   metapi.stderr.pipe(createWriteStream(stderrPath, { flags: 'a' }));
 
@@ -391,16 +369,7 @@ async function main() {
   try {
     let health;
     try {
-      if (listenSignal) {
-        health = await waitForMinimalListen(metapi, listenSignal, options.timeoutMs);
-        const response = await fetch(`${baseUrl}/api/desktop/health`);
-        const body = await response.json().catch(() => null);
-        if (response.status !== 200 || body?.ok !== true) {
-          throw new Error(`Meta API health failed after listen signal: status=${response.status}`);
-        }
-      } else {
-        health = await waitForMetapi(baseUrl, metapi, options.timeoutMs);
-      }
+      health = await waitForMetapi(baseUrl, metapi, options.timeoutMs);
     } catch (error) {
       throw new Error(`${error?.message || String(error)}; pid=${metapi.pid}; port=${port}; stdout=${stdoutPath}; stderr=${stderrPath}`);
     }
@@ -420,6 +389,7 @@ async function main() {
         baseUrl,
         healthReadyMs: health.readyMs,
         healthAttempts: health.attempts,
+        readySource: health.readySource,
         startupStages: parseStartupStages(metapiStdout),
         stdoutPath,
         stderrPath,
