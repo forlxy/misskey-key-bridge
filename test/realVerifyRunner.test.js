@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
-import { waitForMetapi } from '../scripts/real-verify-with-metapi.mjs';
+import { createMetapiListenHint, scanReportPassed, waitForMetapi } from '../scripts/real-verify-with-metapi.mjs';
 
 test('Meta API health polling tightens after listen hint', async () => {
   const child = new EventEmitter();
@@ -32,4 +35,30 @@ test('Meta API health polling tightens after listen hint', async () => {
   assert.equal(health.healthPollDelayMs, 100);
   assert.equal(typeof health.healthGapAfterListenMs, 'number');
   assert.deepEqual(sleepCalls, [100]);
+});
+
+test('Meta API listen hint can come from readiness file before stdout', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-real-verify-runner-'));
+  const filePath = join(dir, 'listen.json');
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.exitCode = null;
+  child.signalCode = null;
+
+  try {
+    const hint = createMetapiListenHint(child, { filePath });
+    await writeFile(filePath, JSON.stringify({ readySource: 'file-listen', elapsedMs: 42 }), 'utf8');
+    const result = await hint.promise;
+
+    assert.deepEqual(result, { readySource: 'file-listen', elapsedMs: 42 });
+    hint.stop();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('real verification scan report must include requested real messages without scan errors', () => {
+  assert.equal(scanReportPassed({ scanned: 5, counts: { unmatched: 5 } }, 5), true);
+  assert.equal(scanReportPassed({ scanned: 1, counts: { scan_error: 1 } }, 5), false);
+  assert.equal(scanReportPassed({ scanned: 4, counts: { unmatched: 4 } }, 5), false);
 });

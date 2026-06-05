@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync } from 'node:fs';
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -67,14 +67,16 @@ async function getFreeLoopbackPort() {
   throw new Error('no free loopback port found in 49100-49999');
 }
 
-function createMetapiListenHint(child) {
+export function createMetapiListenHint(child, options = {}) {
   let buffer = '';
   let settled = false;
+  let stopped = false;
   let resolveHint;
   const promise = new Promise((resolve) => {
     resolveHint = resolve;
   });
   const cleanup = () => {
+    stopped = true;
     child.stdout?.off?.('data', onData);
   };
   const finish = (hint) => {
@@ -92,8 +94,26 @@ function createMetapiListenHint(child) {
     if (buffer.length > 20000) buffer = buffer.slice(-10000);
   }
   child.stdout?.on?.('data', onData);
+  if (options.filePath) {
+    void pollListenFile(options.filePath);
+  }
   child.once('exit', cleanup);
   return { promise, stop: cleanup };
+
+  async function pollListenFile(filePath) {
+    while (!settled && !stopped && child.exitCode == null && child.signalCode == null) {
+      try {
+        const hint = JSON.parse(await readFile(filePath, 'utf8'));
+        if (Number.isFinite(hint.elapsedMs)) {
+          finish({ readySource: 'file-listen', elapsedMs: hint.elapsedMs });
+          return;
+        }
+      } catch {
+        // The child has not written the readiness file yet.
+      }
+      await sleep(50);
+    }
+  }
 }
 
 export async function waitForMetapi(baseUrl, child, timeoutMs, listenHintPromise, deps = {}) {
@@ -128,6 +148,7 @@ export async function waitForMetapi(baseUrl, child, timeoutMs, listenHintPromise
             readyMs,
             readySource: listenHint ? 'health-after-listen' : 'health',
             ...(listenHint ? { listenHintElapsedMs: listenHint.elapsedMs } : {}),
+            ...(listenHint?.readySource ? { listenHintSource: listenHint.readySource } : {}),
             ...(listenHint ? { healthGapAfterListenMs: Math.max(0, readyMs - listenHint.elapsedMs) } : {}),
             healthPollDelayMs: listenHint ? HEALTH_AFTER_LISTEN_POLL_MS : undefined,
           };
@@ -164,6 +185,7 @@ async function waitForRouteStart(child, healthPromise, listenHintPromise) {
         healthVerified: true,
         attempts: health.attempts,
         ...(health.listenHintElapsedMs ? { listenHintElapsedMs: health.listenHintElapsedMs } : {}),
+        ...(health.listenHintSource ? { listenHintSource: health.listenHintSource } : {}),
       })),
       listenHintPromise.then((hint) => ({
         readySource: hint.readySource,
@@ -352,6 +374,13 @@ function withRealVerifyProbeDefaults(config) {
   };
 }
 
+export function scanReportPassed(scanReport, expectedLimit) {
+  const scanned = Number(scanReport?.scanned ?? 0);
+  const expected = Math.max(1, Math.trunc(Number(expectedLimit || 1)));
+  const scanErrors = Number(scanReport?.counts?.scan_error || 0);
+  return scanned >= expected && scanErrors === 0;
+}
+
 async function runInProcessChecks(options, env, config, readyPromise = null) {
   return await withTemporaryEnv({
     METAPI_BASE_URL: env.METAPI_BASE_URL,
@@ -406,10 +435,10 @@ async function runInProcessChecks(options, env, config, readyPromise = null) {
         stderr: '',
       },
       scan: {
-        code: 0,
+        code: scanReportPassed(scanReport, options.scanLimit) ? 0 : 1,
         durationMs: scanReport.durationMs,
         report: scanReport,
-        stderr: '',
+        stderr: scanReportPassed(scanReport, options.scanLimit) ? '' : 'real scan did not complete successfully',
       },
     };
   });
@@ -419,10 +448,12 @@ async function runSubprocessChecks(options, env) {
   const probe = await runNode(['src/index.js', '--probe', options.configPath], env);
   const importTest = await runNode(['src/index.js', '--import-test-key', options.configPath], env);
   const scan = await runNode(['src/index.js', '--scan-once', options.configPath, String(options.scanLimit)], env);
+  const scanReport = parseLastJsonObject(scan.stdout);
+  const scanPassed = scan.code === 0 && scanReportPassed(scanReport, options.scanLimit);
   return {
     probe: { ...probe, report: parseLastJsonObject(probe.stdout), stderr: probe.stderr.trim() },
     importTest: { ...importTest, report: parseLastJsonObject(importTest.stdout), stderr: importTest.stderr.trim() },
-    scan: { ...scan, report: parseLastJsonObject(scan.stdout), stderr: scan.stderr.trim() },
+    scan: { ...scan, code: scanPassed ? 0 : scan.code || 1, report: scanReport, stderr: scanPassed ? scan.stderr.trim() : [scan.stderr.trim(), 'real scan did not complete successfully'].filter(Boolean).join('\n') },
   };
 }
 
@@ -467,12 +498,15 @@ async function writeMinimalMetapiServer(tempRoot, metapiRepo) {
   const migrateUrl = pathToFileURL(resolve(metapiRepo, 'dist', 'server', 'db', 'migrate.js')).href;
   const routeUrl = pathToFileURL(resolve(metapiRepo, 'dist', 'server', 'routes', 'api', 'downstreamApiKeys.js')).href;
   await writeFile(childPath, `import { createRequire } from 'node:module';
+import { writeFile as writeFileAsync } from 'node:fs/promises';
 
 const require = createRequire(${JSON.stringify(metapiPackageUrl)});
 const Fastify = require('fastify');
 const startedAt = Date.now();
 function stage(name) {
-  console.log(\`[minimal-metapi] \${name} +\${Date.now() - startedAt}ms\`);
+  const elapsedMs = Date.now() - startedAt;
+  console.log(\`[minimal-metapi] \${name} +\${elapsedMs}ms\`);
+  return elapsedMs;
 }
 const port = Number(process.env.PORT || 0);
 const host = process.env.HOST || '127.0.0.1';
@@ -518,6 +552,13 @@ process.on('SIGINT', shutdown);
 
 stage('listen:start');
 await app.listen({ port, host });
+const listenElapsedMs = Date.now() - startedAt;
+if (process.env.BRIDGE_REAL_VERIFY_LISTEN_FILE) {
+  await writeFileAsync(process.env.BRIDGE_REAL_VERIFY_LISTEN_FILE, JSON.stringify({
+    readySource: 'file-listen',
+    elapsedMs: listenElapsedMs
+  }), 'utf8');
+}
 stage(\`listen:end \${host}:\${port}\`);
 `, 'utf8');
   return childPath;
@@ -563,6 +604,7 @@ async function main() {
   const templateDbPath = resolve(cacheDir, 'metapi-empty-template.sqlite');
   const stdoutPath = resolve(tempRoot, 'metapi.out.log');
   const stderrPath = resolve(tempRoot, 'metapi.err.log');
+  const listenHintPath = resolve(tempRoot, 'metapi.listen.json');
 
   await mkdir(metapiDataDir, { recursive: true });
   const templateExists = existsSync(templateDbPath);
@@ -586,6 +628,7 @@ async function main() {
       METAPI_DEFER_STARTUP_ROUTE_REBUILD: '1',
       METAPI_FAST_SMOKE_STARTUP: '1',
       BRIDGE_REAL_VERIFY_SKIP_MIGRATIONS: templateExists ? '1' : '0',
+      BRIDGE_REAL_VERIFY_LISTEN_FILE: listenHintPath,
     },
     shell: false,
     windowsHide: true,
@@ -596,7 +639,7 @@ async function main() {
   });
   metapi.stdout.pipe(createWriteStream(stdoutPath, { flags: 'a' }));
   metapi.stderr.pipe(createWriteStream(stderrPath, { flags: 'a' }));
-  const listenHint = createMetapiListenHint(metapi);
+  const listenHint = createMetapiListenHint(metapi, { filePath: listenHintPath });
 
   try {
     const healthPromise = waitForMetapi(baseUrl, metapi, options.timeoutMs, listenHint.promise).catch((error) => {
@@ -627,6 +670,7 @@ async function main() {
         healthAttempts: health.attempts,
         readySource: health.readySource,
         ...(health.listenHintElapsedMs ? { listenHintElapsedMs: health.listenHintElapsedMs } : {}),
+        ...(health.listenHintSource ? { listenHintSource: health.listenHintSource } : {}),
         ...(health.healthGapAfterListenMs !== undefined ? { healthGapAfterListenMs: health.healthGapAfterListenMs } : {}),
         ...(health.healthPollDelayMs !== undefined ? { healthPollDelayMs: health.healthPollDelayMs } : {}),
         checksOverlappedStartup: checksCanOverlapStartup,

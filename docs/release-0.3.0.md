@@ -9,16 +9,16 @@
 
 ## Verification
 
-- Latest `npm run verify:release:real -- config.local.json 300000 5` passed the release gate: release, real verification, publish script syntax, 104 passed / 1 skipped unit tests, bridge-managed real verification, and `git diff --check`.
-- Latest `npm test` passed with 104 passed / 1 skipped unit tests after push remote publish-gate coverage was added.
+- Latest `npm run verify:release:real -- config.local.json 300000 5` passed the release gate: release, real verification, publish script syntax, 106 passed / 1 skipped unit tests, bridge-managed real verification, and `git diff --check`.
+- Latest `npm test` passed with 106 passed / 1 skipped unit tests after real verification runner coverage was added.
 - After the stream lifecycle hardening, `npm test` passed with 91 passed / 1 skipped unit tests. Stream lifecycle tests cover stop/start reuse, stop-time socket detachment, and stale socket close events.
-- The latest real verification completed in 110434ms, made the temporary Meta API route healthy through HTTP polling in 99745ms, and overlapped independent checks while Meta API booted.
-- The latest child startup `listen:end` was 69368ms with migration skipped from the cached template; the report measured `healthGapAfterListenMs=30377` with `healthPollDelayMs=100`.
+- The latest real verification completed in 90073ms, made the temporary Meta API route healthy through HTTP polling in 79333ms, and overlapped independent checks while Meta API booted.
+- The latest child startup `listen:end` was 38573ms with migration skipped from the cached template; the report measured `healthGapAfterListenMs=40760` with `healthPollDelayMs=100` and `listenHintSource=stdout-listen`.
 - The probe leg started from the `stdout-listen` hint, checked the protected downstream-key list with `downstreamAttempts=1`, and finished successfully before the immediate import-test reused the same preflight cache.
-- Real AI Responses validation returned HTTP 200 through `https://ai2.hhhl.cc/v1/responses` with model `gpt-5.5` in 3667ms.
-- The latest bridge-managed Meta API probe reported `readinessWaitMs=99718`, `readinessElapsedMs=69368`, and `downstreamProbeMs=8320`, so the slow leg was readiness wait rather than protected downstream probing.
-- The latest bridge-managed scan read 5 real room messages in 744ms, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1.
-- `import-test` itself took 11ms internally with 0ms Meta API preflight from the shared cache, 0ms reused AI validation, 7ms import, and 4ms Codex auth update.
+- Real AI Responses validation returned HTTP 200 through `https://ai2.hhhl.cc/v1/responses` with model `gpt-5.5` in 6570ms.
+- The latest bridge-managed Meta API probe reported `readinessWaitMs=79305`, `readinessElapsedMs=38573`, and `downstreamProbeMs=3141`, so the slow leg was readiness wait rather than protected downstream probing.
+- The latest bridge-managed scan read 5 real room messages in 662ms, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1.
+- `import-test` itself took 9ms internally with 0ms Meta API preflight from the shared cache, 0ms reused AI validation, 8ms import, and 1ms Codex auth update.
 
 ## Known Operational Notes
 
@@ -29,6 +29,8 @@
 - This repository has no git push remote configured yet, so push/release publication is unavailable until a private remote is added.
 - Bridge-managed real verification overlaps in-process checks while Meta API is booting when the reusable empty schema template already exists; on a cold cache it first copies the healthy empty database before running import-test, so the cache cannot inherit a real imported key. The Meta API probe result reports child-side readiness elapsed time, bridge-side readiness wait time, and protected downstream probe time separately.
 - Bridge-managed real verification now polls Meta API health more tightly after the child emits `listen:end`, and reports `healthGapAfterListenMs` plus `healthPollDelayMs` so post-listen readiness lag is visible.
+- Bridge-managed real verification now captures the child listen hint from a temporary readiness file first, with stdout as fallback, so delayed stdout delivery does not unnecessarily delay protected-route checks.
+- Bridge-managed real verification now fails the release gate when the real scan returns fewer than the requested messages or any `scan_error`.
 - Live Misskey Streaming now has a configurable connect timeout and active recovery for constructor failures, socket error events, failed channel subscriptions, failed heartbeat sends, and reconnect callback failures, so runtime recovery does not depend on a later close event.
 - `npm run verify:publish` also checks that the package lock root version matches `package.json`, so a version bump cannot be tagged with stale lockfile metadata.
 - `npm run verify:publish` checks that `docs/release-0.3.0.md` exists and names `Release 0.3.0` before push, so a version tag is not published with missing or stale release notes.
