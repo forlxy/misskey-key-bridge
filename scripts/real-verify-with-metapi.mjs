@@ -626,14 +626,16 @@ async function writeMinimalMetapiServer(tempRoot, metapiRepo) {
   await writeFile(childPath, `import { createRequire } from 'node:module';
 import { writeFile as writeFileAsync } from 'node:fs/promises';
 
-const require = createRequire(${JSON.stringify(metapiPackageUrl)});
-const Fastify = require('fastify');
 const startedAt = Date.now();
 function stage(name) {
   const elapsedMs = Date.now() - startedAt;
   console.log(\`[minimal-metapi] \${name} +\${elapsedMs}ms\`);
   return elapsedMs;
 }
+const require = createRequire(${JSON.stringify(metapiPackageUrl)});
+stage('fastify:require:start');
+const Fastify = require('fastify');
+stage('fastify:require:end');
 const port = Number(process.env.PORT || 0);
 const host = process.env.HOST || '127.0.0.1';
 const authToken = process.env.AUTH_TOKEN || '';
