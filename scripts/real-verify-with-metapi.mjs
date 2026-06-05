@@ -15,7 +15,7 @@ import { runRealProbe } from '../src/realProbe.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const HEALTH_BEFORE_LISTEN_MAX_POLL_MS = 1000;
-const HEALTH_AFTER_LISTEN_POLL_MS = 100;
+const HEALTH_AFTER_LISTEN_POLL_MS = 50;
 const TCP_LISTEN_POLL_MS = 100;
 
 function parseArgs(argv) {
@@ -54,17 +54,19 @@ function sleep(ms) {
 }
 
 async function getFreeLoopbackPort() {
-  for (let port = 49100; port <= 49999; port += 1) {
-    const available = await new Promise((resolveAvailable) => {
-      const server = net.createServer();
-      server.once('error', () => resolveAvailable(false));
-      server.listen(port, '127.0.0.1', () => {
-        server.close(() => resolveAvailable(true));
+  return await new Promise((resolvePort, rejectPort) => {
+    const server = net.createServer();
+    server.once('error', rejectPort);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address ? address.port : 0;
+      server.close((error) => {
+        if (error) rejectPort(error);
+        else if (port > 0) resolvePort(port);
+        else rejectPort(new Error('system did not assign a loopback port'));
       });
     });
-    if (available) return port;
-  }
-  throw new Error('no free loopback port found in 49100-49999');
+  });
 }
 
 export function createMetapiListenHint(child, options = {}) {
@@ -507,13 +509,19 @@ async function runInProcessChecks(options, env, config, readyPromise = null) {
     const scanStartedAt = Date.now();
     const keyRegistry = createKeyRegistry(checkConfig.key?.dedupe || {});
     const eventQueue = createAsyncQueue(checkConfig.runtime?.eventQueue || {});
-    const scanPromise = settlePromise(scanConfiguredRooms(checkConfig, (event) => eventQueue.add(() => handleMisskeyEvent(event, checkConfig, {
-      keyRegistry,
-      metapiPreflight,
-    })), {
-      limit: options.scanLimit,
-      onError: () => {},
-    }));
+    const scanPromise = settlePromise((async () => {
+      const results = await scanConfiguredRooms(checkConfig, (event) => eventQueue.add(() => handleMisskeyEvent(event, checkConfig, {
+        keyRegistry,
+        metapiPreflight,
+      })), {
+        limit: options.scanLimit,
+        onError: () => {},
+      });
+      return {
+        results,
+        actualDurationMs: Math.max(0, Date.now() - scanStartedAt),
+      };
+    })());
     const probeStartedAt = Date.now();
     const probeReport = await runRealProbe(checkConfig, { probeMetapi: metapiPreflight });
     const validationFromProbe = cachedProbeValidation(probeReport, resolveValidationKey(checkConfig));
@@ -525,7 +533,7 @@ async function runInProcessChecks(options, env, config, readyPromise = null) {
     const finalProbeReport = recoverProbeValidationFromImportTest(probeReport, importReport);
     const scanSettled = await scanPromise;
     if (scanSettled.error) throw scanSettled.error;
-    const results = scanSettled.value;
+    const { results, actualDurationMs } = scanSettled.value;
     const counts = results.reduce((acc, item) => {
       acc[item.status] = (acc[item.status] || 0) + 1;
       return acc;
@@ -534,6 +542,7 @@ async function runInProcessChecks(options, env, config, readyPromise = null) {
       scanned: results.length,
       counts,
       durationMs: Math.max(0, Date.now() - scanStartedAt),
+      actualDurationMs,
       overlappedProbeImport: true,
       queue: eventQueue.stats(),
       metapiPreflight: metapiPreflight.stats(),

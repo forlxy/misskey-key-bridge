@@ -40,9 +40,9 @@ test('Meta API health polling tightens after listen hint', async () => {
   assert.equal(health.readySource, 'health-after-listen');
   assert.equal(health.attempts, 3);
   assert.equal(health.listenHintElapsedMs, 1);
-  assert.equal(health.healthPollDelayMs, 100);
+  assert.equal(health.healthPollDelayMs, 50);
   assert.equal(typeof health.healthGapAfterListenMs, 'number');
-  assert.deepEqual(sleepCalls, [100]);
+  assert.deepEqual(sleepCalls, [50]);
 });
 
 test('Meta API listen hint can come from readiness file before stdout', async () => {
