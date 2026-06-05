@@ -24,6 +24,8 @@ export function applyEnvOverrides(config) {
   if (process.env.VALIDATION_BASE_URL) ensureSection(next, 'validation').baseUrl = process.env.VALIDATION_BASE_URL;
   if (process.env.VALIDATION_MODEL) ensureSection(next, 'validation').model = process.env.VALIDATION_MODEL;
   if (process.env.VALIDATION_ENDPOINT) ensureSection(next, 'validation').endpoint = process.env.VALIDATION_ENDPOINT;
+  if (process.env.VALIDATION_RETRIES) ensureSection(next, 'validation').retries = Number(process.env.VALIDATION_RETRIES);
+  if (process.env.VALIDATION_RETRY_MS) ensureSection(next, 'validation').retryMs = Number(process.env.VALIDATION_RETRY_MS);
   if (process.env.CODEX_AUTH_PATH) next.codexAuth = { ...(next.codexAuth || {}), path: process.env.CODEX_AUTH_PATH };
   return next;
 }
@@ -85,6 +87,8 @@ export function assertConfig(config) {
   validateRegex(config.key?.extractRegex, 'key.extractRegex', errors);
 
   validateNonNegativeNumber(config.validation?.timeoutMs, 'validation.timeoutMs', errors);
+  validateNonNegativeNumber(config.validation?.retries, 'validation.retries', errors);
+  validateNonNegativeNumber(config.validation?.retryMs, 'validation.retryMs', errors);
   validateNonNegativeNumber(config.metapi?.timeoutMs, 'metapi.timeoutMs', errors);
   validateNonNegativeNumber(config.metapi?.probeRetries, 'metapi.probeRetries', errors);
   validateNonNegativeNumber(config.metapi?.probeRetryMs, 'metapi.probeRetryMs', errors);

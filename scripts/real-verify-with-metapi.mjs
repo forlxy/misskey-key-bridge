@@ -372,9 +372,11 @@ function cachedProbeValidation(probeReport, expectedKey) {
     ok: true,
     status: validation.status,
     ...(validation.validationDurationMs !== undefined ? { durationMs: validation.validationDurationMs } : {}),
+    ...(validation.validationAttempts !== undefined ? { attempts: validation.validationAttempts } : {}),
     ...(validation.requestId ? { requestId: validation.requestId } : {}),
     ...(validation.clientRequestId ? { clientRequestId: validation.clientRequestId } : {}),
     ...(validation.responseId ? { responseId: validation.responseId } : {}),
+    ...(validation.validationRetryReports ? { retryReports: validation.validationRetryReports } : {}),
     reusedFromProbe: true,
   };
 }
@@ -393,9 +395,11 @@ export function recoverProbeValidationFromImportTest(probeReport, importReport) 
         ok: true,
         status: importValidation.status,
         ...(importValidation.durationMs !== undefined ? { validationDurationMs: importValidation.durationMs } : {}),
+        ...(importValidation.attempts !== undefined ? { validationAttempts: importValidation.attempts } : {}),
         ...(importValidation.requestId ? { requestId: importValidation.requestId } : {}),
         ...(importValidation.clientRequestId ? { clientRequestId: importValidation.clientRequestId } : {}),
         ...(importValidation.responseId ? { responseId: importValidation.responseId } : {}),
+        ...(importValidation.retryReports ? { validationRetryReports: importValidation.retryReports } : {}),
         recoveredFromImportTest: true,
         previousMessage: check.message,
         message: undefined,
@@ -406,8 +410,14 @@ export function recoverProbeValidationFromImportTest(probeReport, importReport) 
 
 function withRealVerifyProbeDefaults(config) {
   const metapi = config.metapi || {};
+  const validation = config.validation || {};
   return {
     ...config,
+    validation: {
+      ...validation,
+      retries: validation.retries ?? 1,
+      retryMs: validation.retryMs ?? 500,
+    },
     metapi: {
       ...metapi,
       probeTimeoutMs: metapi.probeTimeoutMs ?? Math.min(Math.max(1, Number(metapi.timeoutMs || 3000)), 3000),

@@ -5,19 +5,19 @@
 - Monitor configured Misskey chat room messages from both live streaming and one-shot room timeline scans.
 - Match the configured sender and `sk-` content rule without logging full keys.
 - Save matched content locally, validate keys through OpenAI-compatible Responses, import valid keys into Meta API, and update configured Codex auth.
-- Bound runtime concurrency, stale queued events, duplicate successful key imports, recovery-sensitive cached and coalesced runtime Meta API preflight, idempotent Meta API import retries, startup config validation, pre-child real verification config validation in both in-process and subprocess check modes, token-safe stream status logs, current-socket guarded stream callbacks, reusable stream instance restarts, current stream replacement cleanup, concurrent Misskey probe sub-checks, overlapped real verification startup checks and scan/probe/import checks, same-run validation reuse in real verification, validation request-id reporting, protected Meta API probe retries, concise fatal CLI errors, probe/import/scan timing, release gate automation, unref'ed cleanup timers, and external request timeouts.
+- Bound runtime concurrency, stale queued events, duplicate successful key imports, recovery-sensitive cached and coalesced runtime Meta API preflight, idempotent Meta API import retries, startup config validation, pre-child real verification config validation in both in-process and subprocess check modes, token-safe stream status logs, current-socket guarded stream callbacks, reusable stream instance restarts, current stream replacement cleanup, concurrent Misskey probe sub-checks, overlapped real verification startup checks and scan/probe/import checks, same-run validation reuse in real verification, validation request-id reporting and transient retry attempts, protected Meta API probe retries, concise fatal CLI errors, probe/import/scan timing, release gate automation, unref'ed cleanup timers, and external request timeouts.
 
 ## Verification
 
-- Latest `npm run verify:release:real -- config.local.json 300000 5` passed the release gate: release, real verification, publish script syntax, 108 passed / 1 skipped unit tests, bridge-managed real verification, and `git diff --check`.
-- Latest `npm test` passed with 108 passed / 1 skipped unit tests after real verification runner coverage was added.
+- Latest `npm run verify:release:real -- config.local.json 300000 5` passed the release gate: release, real verification, publish script syntax, 110 passed / 1 skipped unit tests, bridge-managed real verification, and `git diff --check`.
+- Latest `npm test` passed with 110 passed / 1 skipped unit tests after validation retry coverage was added.
 - After the stream lifecycle hardening, `npm test` passed with 91 passed / 1 skipped unit tests. Stream lifecycle tests cover stop/start reuse, stop-time socket detachment, and stale socket close events.
-- The latest real verification completed in 107108ms, made the temporary Meta API route healthy through HTTP polling in 101239ms, and overlapped independent checks while Meta API booted.
-- The latest child startup `listen:end` was 53105ms with migration skipped from the cached template; the parent received that `stdout-listen` hint at 101265ms, with `listenHintLagMs=48160`, `healthGapAfterListenMs=48134`, and `healthPollDelayMs=100`.
+- The latest real verification completed in 147381ms, made the temporary Meta API route healthy through HTTP polling in 136386ms, and overlapped independent checks while Meta API booted.
+- The latest child startup `listen:end` was 84366ms with migration skipped from the cached template; the parent received that `stdout-listen` hint at 136416ms, with `listenHintLagMs=52050`, `healthGapAfterListenMs=52020`, and `healthPollDelayMs=100`.
 - The probe leg started from the `stdout-listen` hint, checked the protected downstream-key list with `downstreamAttempts=1`, and finished successfully before the immediate import-test reused the same preflight cache.
-- Real AI Responses validation returned HTTP 200 through `https://ai2.hhhl.cc/v1/responses` with model `gpt-5.5` in 3273ms and reported a response id.
-- The latest bridge-managed Meta API probe reported `readinessWaitMs=101212`, `readinessElapsedMs=53105`, and `downstreamProbeMs=4350`, so the slow leg was readiness wait rather than protected downstream probing.
-- The latest bridge-managed scan read 5 real room messages, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1, and `overlappedProbeImport=true`; its 105576ms reported duration includes the overlapped probe/import window.
+- Real AI Responses validation returned HTTP 200 through `https://ai2.hhhl.cc/v1/responses` with model `gpt-5.5` in 3027ms, `validationAttempts=1`, and reported a response id.
+- The latest bridge-managed Meta API probe reported `readinessWaitMs=136359`, `readinessElapsedMs=84366`, and `downstreamProbeMs=6232`, so the slow leg was readiness wait rather than protected downstream probing.
+- The latest bridge-managed scan read 5 real room messages, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1, and `overlappedProbeImport=true`; its 142605ms reported duration includes the overlapped probe/import window.
 - `import-test` itself took 11ms internally with 0ms Meta API preflight from the shared cache, 0ms reused AI validation, 8ms import, and 3ms Codex auth update.
 
 ## Known Operational Notes
@@ -33,6 +33,7 @@
 - Bridge-managed real verification now reports parent-side listen hint receipt and lag timings, so child process startup delay is separated from child-internal route startup.
 - Bridge-managed real verification now starts the real room scan in parallel with probe/import checks in the in-process runner, while keeping the shared Meta API preflight and key dedupe state.
 - Validation reports now include a bridge-generated client request id, provider request id when returned, response id when returned, and validation duration for real AI troubleshooting without printing full keys.
+- Validation can now retry transient network, timeout, 408, 429, and 5xx failures through `validation.retries` / `validation.retryMs`; bridge-managed real verification defaults to one retry for the local release gate.
 - Bridge-managed real verification can recover a timed-out probe validation from the same-run import-test validation when the import-test successfully validates and imports the same configured key.
 - Bridge-managed real verification now fails the release gate when the real scan returns fewer than the requested messages or any `scan_error`.
 - Live Misskey Streaming now has a configurable connect timeout and active recovery for constructor failures, socket error events, failed channel subscriptions, failed heartbeat sends, and reconnect callback failures, so runtime recovery does not depend on a later close event.

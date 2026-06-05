@@ -18,9 +18,11 @@ function summarizeValidationResult(validation) {
     ok: true,
     status: validation.status,
     ...(validation.durationMs !== undefined ? { durationMs: validation.durationMs } : {}),
+    ...(validation.attempts !== undefined ? { attempts: validation.attempts } : {}),
     ...(validation.requestId ? { requestId: validation.requestId } : {}),
     ...(validation.clientRequestId ? { clientRequestId: validation.clientRequestId } : {}),
     ...(validation.responseId ? { responseId: validation.responseId } : {}),
+    ...(validation.retryReports ? { retryReports: validation.retryReports } : {}),
     ...(validation.reusedFromProbe ? { reusedFromProbe: true } : {}),
   };
 }

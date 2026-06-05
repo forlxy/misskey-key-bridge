@@ -27,6 +27,8 @@ $env:METAPI_TOKEN = '...'
 $env:VALIDATION_BASE_URL = 'https://ai2.hhhl.cc/v1'
 $env:VALIDATION_MODEL = 'gpt-5.5'
 $env:VALIDATION_ENDPOINT = 'responses'
+$env:VALIDATION_RETRIES = '1'
+$env:VALIDATION_RETRY_MS = '500'
 ```
 
 Meta API probe tuning can also be overridden for local verification or slow startup:
@@ -50,7 +52,7 @@ npm run verify:release:real -- config.local.json 300000 5
 npm run verify:publish
 ```
 
-`probe` checks Misskey identity, configured rooms, recent room history, Streaming subscription, validation, Meta API, and Codex auth. Validation reports include request ids and durations when the provider returns them, but never print the full key.
+`probe` checks Misskey identity, configured rooms, recent room history, Streaming subscription, validation, Meta API, and Codex auth. Validation reports include request ids, retry attempts, and durations when the provider returns them, but never print the full key.
 
 `scan` reads recent real room messages through `chat/messages/room-timeline` and sends them through the same matching pipeline used by live events.
 

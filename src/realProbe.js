@@ -244,9 +244,11 @@ export async function probeValidation(config, fetchImpl = globalThis.fetch) {
     endpoint: String(buildOpenAiCompatibleUrl(validation.baseUrl, validation.endpoint)),
     keyMasked: maskKey(key),
     ...(validationResult.durationMs !== undefined ? { validationDurationMs: validationResult.durationMs } : {}),
+    ...(validationResult.attempts !== undefined ? { validationAttempts: validationResult.attempts } : {}),
     ...(validationResult.requestId ? { requestId: validationResult.requestId } : {}),
     ...(validationResult.clientRequestId ? { clientRequestId: validationResult.clientRequestId } : {}),
     ...(validationResult.responseId ? { responseId: validationResult.responseId } : {}),
+    ...(validationResult.retryReports ? { validationRetryReports: validationResult.retryReports } : {}),
     message: validationResult.message,
   });
 }

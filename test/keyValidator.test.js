@@ -89,6 +89,65 @@ test('rejects non-2xx validation response', async () => {
   assert.equal(result.message.includes('sk-bad123'), false);
 });
 
+test('retries transient validation responses before succeeding', async () => {
+  const calls = [];
+  const sleeps = [];
+  const result = await validateOpenAiCompatibleKey('sk-valid123', {
+    baseUrl: 'https://api.example.test',
+    retries: 2,
+    retryMs: 25,
+    clientRequestId: 'retry-test',
+    sleep: async (ms) => sleeps.push(ms),
+  }, async (url, init) => {
+    calls.push(init.headers['x-client-request-id']);
+    if (calls.length === 1) {
+      return new Response(JSON.stringify({ id: 'rate-limited', error: 'slow down' }), {
+        status: 429,
+        headers: { 'x-request-id': 'req-429' },
+      });
+    }
+    return new Response(JSON.stringify({ id: 'resp-ok' }), {
+      status: 200,
+      headers: { 'x-request-id': 'req-ok' },
+    });
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.status, 200);
+  assert.equal(result.attempts, 2);
+  assert.equal(result.requestId, 'req-ok');
+  assert.equal(result.responseId, 'resp-ok');
+  assert.deepEqual(calls, ['retry-test-attempt-1', 'retry-test-attempt-2']);
+  assert.deepEqual(sleeps, [25]);
+  assert.deepEqual(result.retryReports, [{
+    attempt: 1,
+    status: 429,
+    clientRequestId: 'retry-test-attempt-1',
+    requestId: 'req-429',
+    responseId: 'rate-limited',
+    message: '{"id":"rate-limited","error":"slow down"}',
+  }]);
+});
+
+test('does not retry deterministic invalid-key validation responses', async () => {
+  let calls = 0;
+  const result = await validateOpenAiCompatibleKey('sk-bad123', {
+    baseUrl: 'https://api.example.test',
+    retries: 2,
+    sleep: async () => {
+      throw new Error('sleep should not run');
+    },
+  }, async () => {
+    calls += 1;
+    return new Response('bad key sk-bad123', { status: 401 });
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 401);
+  assert.equal(result.attempts, 1);
+  assert.equal(calls, 1);
+});
+
 test('rejects 2xx validation response with non-json body', async () => {
   const result = await validateOpenAiCompatibleKey('sk-badjson123', {
     baseUrl: 'https://api.example.test',

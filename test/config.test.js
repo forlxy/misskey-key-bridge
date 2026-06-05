@@ -51,6 +51,8 @@ test('applies environment overrides even when config sections are absent', () =>
     METAPI_PROBE_RETRY_MS: '1000',
     VALIDATION_BASE_URL: 'https://api.example/v1',
     VALIDATION_MODEL: 'gpt-5.5',
+    VALIDATION_RETRIES: '2',
+    VALIDATION_RETRY_MS: '750',
   }, () => applyEnvOverrides({}));
 
   assert.equal(config.misskey.baseUrl, 'https://misskey.example');
@@ -60,6 +62,8 @@ test('applies environment overrides even when config sections are absent', () =>
   assert.equal(config.metapi.probeRetries, 12);
   assert.equal(config.metapi.probeRetryMs, 1000);
   assert.equal(config.validation.model, 'gpt-5.5');
+  assert.equal(config.validation.retries, 2);
+  assert.equal(config.validation.retryMs, 750);
 });
 
 test('accepts a valid bridge config', () => {
@@ -82,12 +86,12 @@ test('rejects invalid endpoint, output mode, regex, and numeric config', () => {
   assert.throws(() => assertConfig({
     ...baseConfig,
     output: { ...baseConfig.output, mode: 'truncate' },
-    validation: { ...baseConfig.validation, endpoint: 'completions' },
+    validation: { ...baseConfig.validation, endpoint: 'completions', retries: -1, retryMs: -1 },
     match: { contentRegex: '[' },
     key: { extractRegex: '(' },
     misskey: { ...baseConfig.misskey, reconnectMs: -1, connectTimeoutMs: -1, pingIntervalMs: -1, historyTimeoutMs: -1, streamProbeTimeoutMs: -1 },
     metapi: { ...baseConfig.metapi, importRetries: -1, preflightCacheMs: -1, preflightFailureCacheMs: -1 },
-  }), /validation\.endpoint.*output\.mode.*match\.contentRegex.*key\.extractRegex.*metapi\.importRetries.*metapi\.preflightCacheMs.*metapi\.preflightFailureCacheMs.*misskey\.reconnectMs.*misskey\.connectTimeoutMs.*misskey\.pingIntervalMs.*misskey\.historyTimeoutMs.*misskey\.streamProbeTimeoutMs/s);
+  }), /validation\.endpoint.*output\.mode.*match\.contentRegex.*key\.extractRegex.*validation\.retries.*validation\.retryMs.*metapi\.importRetries.*metapi\.preflightCacheMs.*metapi\.preflightFailureCacheMs.*misskey\.reconnectMs.*misskey\.connectTimeoutMs.*misskey\.pingIntervalMs.*misskey\.historyTimeoutMs.*misskey\.streamProbeTimeoutMs/s);
 });
 
 test('reports all missing required config fields together', () => {
