@@ -9,16 +9,16 @@
 
 ## Verification
 
-- Latest `npm run verify:release:real -- config.local.json 300000 5` passed the release gate: release, real verification, publish script syntax, 115 passed / 1 skipped unit tests, bridge-managed real verification, and `git diff --check`.
-- Latest `npm run verify:release` passed with 115 passed / 1 skipped unit tests after IPC listen hint coverage was added.
+- Latest `npm run verify:release:real -- config.local.json 300000 5` passed the release gate: release, real verification, publish script syntax, 116 passed / 1 skipped unit tests, bridge-managed real verification, and `git diff --check`.
+- Latest `npm run verify:release` passed with 116 passed / 1 skipped unit tests after TCP listen hint fallback coverage was added.
 - After the stream lifecycle hardening, `npm test` passed with 91 passed / 1 skipped unit tests. Stream lifecycle tests cover stop/start reuse, stop-time socket detachment, and stale socket close events.
-- The latest real verification completed in 94490ms, made the temporary Meta API route healthy through HTTP polling in 88672ms, and overlapped independent checks while Meta API booted.
-- The latest child startup `listen:end` was 65034ms with migration skipped from the cached template; the parent received that `ipc-listen` hint at 88704ms, with `listenHintLagMs=23670`, `healthGapAfterListenMs=23638`, and `healthPollDelayMs=100`.
+- The latest real verification completed in 108942ms, made the temporary Meta API route healthy through HTTP polling in 95691ms, and overlapped independent checks while Meta API booted.
+- The latest child startup `listen:end` was 58095ms with migration skipped from the cached template; the parent received that `ipc-listen` hint at 95723ms, with `listenHintLagMs=37628`, `healthGapAfterListenMs=37596`, and `healthPollDelayMs=100`.
 - The probe leg started from the `ipc-listen` hint, checked the protected downstream-key list with `downstreamAttempts=1`, and finished successfully before the immediate import-test reused the same preflight cache.
-- Real AI Responses validation returned HTTP 200 through `https://ai2.hhhl.cc/v1/responses` with model `gpt-5.5` in 3207ms, `validationAttempts=1`, and reported a response id.
-- The latest bridge-managed Meta API probe reported `readinessWaitMs=88636`, `readinessElapsedMs=65034`, and `downstreamProbeMs=4965`, so the slow leg was readiness wait rather than protected downstream probing.
-- The latest bridge-managed scan read 5 real room messages, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1, and `overlappedProbeImport=true`; its 93659ms reported duration includes the overlapped probe/import window.
-- `import-test` itself took 52ms internally with 0ms Meta API preflight from the shared cache, 0ms reused AI validation, 49ms import, and 3ms Codex auth update.
+- Real AI Responses validation returned HTTP 200 through `https://ai2.hhhl.cc/v1/responses` with model `gpt-5.5` in 2432ms, `validationAttempts=1`, and reported a response id.
+- The latest bridge-managed Meta API probe reported `readinessWaitMs=95654`, `readinessElapsedMs=58095`, and `downstreamProbeMs=9257`, so the slow leg was readiness wait rather than AI validation.
+- The latest bridge-managed scan read 5 real room messages, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1, and `overlappedProbeImport=true`; its 105080ms reported duration includes the overlapped probe/import window.
+- `import-test` itself took 164ms internally with 0ms Meta API preflight from the shared cache, 0ms reused AI validation, 161ms import, and 3ms Codex auth update.
 
 ## Known Operational Notes
 
@@ -29,8 +29,8 @@
 - This repository has no git push remote configured yet, so push/release publication is unavailable until a private remote is added.
 - Bridge-managed real verification overlaps in-process checks while Meta API is booting when the reusable empty schema template already exists; on a cold cache it first copies the healthy empty database before running import-test, so the cache cannot inherit a real imported key. The Meta API probe result reports child-side readiness elapsed time, bridge-side readiness wait time, and protected downstream probe time separately.
 - Bridge-managed real verification now polls Meta API health more tightly after the child emits `listen:end`, and reports `healthGapAfterListenMs` plus `healthPollDelayMs` so post-listen readiness lag is visible.
-- Bridge-managed real verification now captures the child listen hint over IPC, with a temporary readiness file and stdout as fallbacks, so delayed stdout delivery does not unnecessarily delay protected-route checks.
-- Bridge-managed real verification now reports parent-side listen hint receipt and lag timings, so child process startup delay is separated from child-internal route startup.
+- Bridge-managed real verification now captures the child listen hint over IPC, with TCP port readiness, a temporary readiness file, and stdout as fallbacks, so delayed stdout delivery does not unnecessarily delay protected-route checks.
+- Bridge-managed real verification now reports parent-side listen hint receipt and lag timings when the hint source can measure child-side timing, so child process startup delay is separated from child-internal route startup.
 - Bridge-managed real verification now starts the real room scan in parallel with probe/import checks in both in-process and subprocess modes; in-process mode still keeps the shared Meta API preflight and key dedupe state.
 - Bridge-managed real verification writes per-run temporary files under ignored `.tmp/real-verify-runs/`, reducing dependence on system TEMP free space while keeping real imported key data in a temporary data directory that is removed after the run.
 - Validation reports now include a bridge-generated client request id, provider request id when returned, response id when returned, and validation duration for real AI troubleshooting without printing full keys.

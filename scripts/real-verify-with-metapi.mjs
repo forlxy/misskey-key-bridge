@@ -16,6 +16,7 @@ import { runRealProbe } from '../src/realProbe.js';
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const HEALTH_BEFORE_LISTEN_MAX_POLL_MS = 1000;
 const HEALTH_AFTER_LISTEN_POLL_MS = 100;
+const TCP_LISTEN_POLL_MS = 100;
 
 function parseArgs(argv) {
   const options = {
@@ -127,6 +128,58 @@ export function createMetapiListenHint(child, options = {}) {
       await sleep(50);
     }
   }
+}
+
+export function waitForTcpListenHint(baseUrl, child, options = {}) {
+  const url = new URL(baseUrl);
+  const host = url.hostname;
+  const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+  const now = options.now || Date.now;
+  const parentStartedAt = options.parentStartedAt || now();
+  const sleepImpl = options.sleep || sleep;
+  const connectTimeoutMs = Math.max(1, Number(options.connectTimeoutMs || 100));
+
+  return (async () => {
+    while (child.exitCode == null && child.signalCode == null) {
+      if (await canConnect(host, port, connectTimeoutMs)) {
+        const receivedMs = Math.max(0, now() - parentStartedAt);
+        return {
+          readySource: 'tcp-listen',
+          elapsedMs: receivedMs,
+          receivedMs,
+        };
+      }
+      await sleepImpl(TCP_LISTEN_POLL_MS);
+    }
+    throw new Error(`Meta API exited before TCP listen hint: exit=${child.exitCode} signal=${child.signalCode}`);
+  })();
+}
+
+function canConnect(host, port, timeoutMs) {
+  return new Promise((resolveConnect) => {
+    const socket = net.createConnection({ host, port });
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolveConnect(ok);
+    };
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    timer.unref?.();
+    socket.once('connect', () => {
+      clearTimeout(timer);
+      finish(true);
+    });
+    socket.once('error', () => {
+      clearTimeout(timer);
+      finish(false);
+    });
+    socket.once('timeout', () => {
+      clearTimeout(timer);
+      finish(false);
+    });
+  });
 }
 
 export async function waitForMetapi(baseUrl, child, timeoutMs, listenHintPromise, deps = {}) {
@@ -718,12 +771,17 @@ async function main() {
   metapi.stdout.pipe(createWriteStream(stdoutPath, { flags: 'a' }));
   metapi.stderr.pipe(createWriteStream(stderrPath, { flags: 'a' }));
   const listenHint = createMetapiListenHint(metapi, { filePath: listenHintPath, parentStartedAt: metapiSpawnedAt });
+  const tcpListenHintPromise = waitForTcpListenHint(baseUrl, metapi, { parentStartedAt: metapiSpawnedAt });
+  const firstListenHintPromise = Promise.any([
+    listenHint.promise,
+    tcpListenHintPromise,
+  ]);
 
   try {
-    const healthPromise = waitForMetapi(baseUrl, metapi, options.timeoutMs, listenHint.promise).catch((error) => {
+    const healthPromise = waitForMetapi(baseUrl, metapi, options.timeoutMs, firstListenHintPromise).catch((error) => {
       throw new Error(`${error?.message || String(error)}; pid=${metapi.pid}; port=${port}; stdout=${stdoutPath}; stderr=${stderrPath}`);
     });
-    const routeStartPromise = waitForRouteStart(metapi, healthPromise, listenHint.promise);
+    const routeStartPromise = waitForRouteStart(metapi, healthPromise, firstListenHintPromise);
     const checksCanOverlapStartup = templateExists && !options.subprocessChecks;
     let checksPromise = checksCanOverlapStartup ? settlePromise(runInProcessChecks(options, env, verifiedConfig, routeStartPromise)) : null;
     const health = await healthPromise;

@@ -58,7 +58,7 @@ npm run verify:publish
 
 `import-test` validates `OPENAI_API_KEY` or `validation.testKey`, imports it into Meta API, and updates Codex auth when configured. It requires the configured Meta API service to be reachable and reports validation request ids for real-provider troubleshooting.
 
-`verify:real` starts a temporary sibling Meta API downstream-key route on loopback, applies local environment overrides, runs probe/import-test/scan against real Misskey and AI settings, and stops only the child process it started. It keeps the migrated empty SQLite template in `.real-verify/` to avoid repeated migration cost, writes per-run temporary files under ignored `.tmp/real-verify-runs/`, receives the child listen hint over IPC with file/stdout fallbacks, and overlaps the real scan with probe/import checks where the runner can do so safely.
+`verify:real` starts a temporary sibling Meta API downstream-key route on loopback, applies local environment overrides, runs probe/import-test/scan against real Misskey and AI settings, and stops only the child process it started. It keeps the migrated empty SQLite template in `.real-verify/` to avoid repeated migration cost, writes per-run temporary files under ignored `.tmp/real-verify-runs/`, receives the child listen hint over IPC with TCP/file/stdout fallbacks, and overlaps the real scan with probe/import checks where the runner can do so safely.
 
 ## Runtime
 

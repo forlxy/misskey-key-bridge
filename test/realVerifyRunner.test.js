@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import net from 'node:net';
 import test from 'node:test';
 import { makeTempDir } from '../test-support/tempDir.js';
 import {
@@ -10,6 +11,7 @@ import {
   scanReportPassed,
   stopChild,
   waitForMetapi,
+  waitForTcpListenHint,
 } from '../scripts/real-verify-with-metapi.mjs';
 
 test('Meta API health polling tightens after listen hint', async () => {
@@ -87,6 +89,32 @@ test('Meta API listen hint can come from IPC before stdout', async () => {
   });
   assert.equal(child.stdout.listenerCount('data'), 0);
   hint.stop();
+});
+
+test('Meta API listen hint can come from TCP port readiness', async () => {
+  const child = new EventEmitter();
+  child.exitCode = null;
+  child.signalCode = null;
+  const server = net.createServer();
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+
+  try {
+    const result = await waitForTcpListenHint(`http://127.0.0.1:${port}`, child, {
+      parentStartedAt: 10,
+      now: () => 35,
+      sleep: async () => {},
+      connectTimeoutMs: 50,
+    });
+
+    assert.deepEqual(result, {
+      readySource: 'tcp-listen',
+      elapsedMs: 25,
+      receivedMs: 25,
+    });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
 test('real verification scan report must include requested real messages without scan errors', () => {
