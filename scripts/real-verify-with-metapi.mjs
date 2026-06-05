@@ -688,10 +688,9 @@ export async function stopChild(child) {
 
 async function writeMinimalMetapiServer(tempRoot, metapiRepo) {
   const childPath = resolve(tempRoot, 'minimal-metapi-server.mjs');
-  const metapiPackageUrl = pathToFileURL(resolve(metapiRepo, 'package.json')).href;
   const migrateUrl = pathToFileURL(resolve(metapiRepo, 'dist', 'server', 'db', 'migrate.js')).href;
   const routeUrl = pathToFileURL(resolve(metapiRepo, 'dist', 'server', 'routes', 'api', 'downstreamApiKeys.js')).href;
-  await writeFile(childPath, `import { createRequire } from 'node:module';
+  await writeFile(childPath, `import { createServer } from 'node:http';
 import { writeFile as writeFileAsync } from 'node:fs/promises';
 
 const startedAt = Date.now();
@@ -700,10 +699,6 @@ function stage(name) {
   console.log(\`[minimal-metapi] \${name} +\${elapsedMs}ms\`);
   return elapsedMs;
 }
-const require = createRequire(${JSON.stringify(metapiPackageUrl)});
-stage('fastify:require:start');
-const Fastify = require('fastify');
-stage('fastify:require:end');
 const port = Number(process.env.PORT || 0);
 const host = process.env.HOST || '127.0.0.1';
 const authToken = process.env.AUTH_TOKEN || '';
@@ -719,16 +714,86 @@ if (process.env.BRIDGE_REAL_VERIFY_SKIP_MIGRATIONS === '1') {
 }
 stage('migrate:end');
 
-const app = Fastify({ logger: false });
-stage('fastify:created');
-app.addHook('onRequest', async (request, reply) => {
-  if (request.url === '/api/desktop/health') return;
-  const authorization = request.headers.authorization || '';
-  if (authorization !== \`Bearer \${authToken}\`) {
-    return reply.code(401).send({ success: false, message: 'Unauthorized' });
+function compileRoute(pattern) {
+  const parts = pattern.split('/').filter(Boolean);
+  return (pathname) => {
+    const actual = pathname.split('/').filter(Boolean);
+    if (actual.length !== parts.length) return null;
+    const params = {};
+    for (let i = 0; i < parts.length; i += 1) {
+      const expected = parts[i];
+      const value = actual[i];
+      if (expected.startsWith(':')) {
+        params[expected.slice(1)] = decodeURIComponent(value);
+      } else if (expected !== value) {
+        return null;
+      }
+    }
+    return params;
+  };
+}
+
+function createRouteAdapter() {
+  const routes = [];
+  const add = (method, pattern, handler) => {
+    routes.push({ method, pattern, match: compileRoute(pattern), handler });
+  };
+  return {
+    routes,
+    get: (pattern, handler) => add('GET', pattern, handler),
+    post: (pattern, handler) => add('POST', pattern, handler),
+    put: (pattern, handler) => add('PUT', pattern, handler),
+    delete: (pattern, handler) => add('DELETE', pattern, handler),
+    register: async (plugin) => {
+      await plugin({
+        get: (pattern, handler) => add('GET', pattern, handler),
+        post: (pattern, handler) => add('POST', pattern, handler),
+        put: (pattern, handler) => add('PUT', pattern, handler),
+        delete: (pattern, handler) => add('DELETE', pattern, handler),
+      });
+    },
+  };
+}
+
+async function readJsonBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 1024 * 1024) throw Object.assign(new Error('request body too large'), { statusCode: 413 });
+    chunks.push(chunk);
   }
-});
-app.get('/api/desktop/health', async () => ({ ok: true }));
+  if (chunks.length === 0) return undefined;
+  const text = Buffer.concat(chunks).toString('utf8').trim();
+  if (!text) return undefined;
+  return JSON.parse(text);
+}
+
+function sendJson(res, statusCode, payload) {
+  if (res.writableEnded) return;
+  const body = JSON.stringify(payload ?? null);
+  res.writeHead(statusCode, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+function createReply(res) {
+  return {
+    statusCode: 200,
+    code(value) {
+      this.statusCode = value;
+      return this;
+    },
+    send(payload) {
+      sendJson(res, this.statusCode, payload);
+    },
+  };
+}
+
+const app = createRouteAdapter();
+stage('http-adapter:created');
 stage('routes:import:start');
 const { downstreamApiKeysRoutes } = await import(${JSON.stringify(routeUrl)});
 stage('routes:import:end');
@@ -737,17 +802,52 @@ await app.register(downstreamApiKeysRoutes);
 stage('routes:register:end');
 
 let closing = false;
+const server = createServer(async (req, res) => {
+  try {
+    const parsedUrl = new URL(req.url || '/', \`http://\${host}:\${port}\`);
+    if (req.method === 'GET' && parsedUrl.pathname === '/api/desktop/health') {
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+    const authorization = req.headers.authorization || '';
+    if (authorization !== \`Bearer \${authToken}\`) {
+      sendJson(res, 401, { success: false, message: 'Unauthorized' });
+      return;
+    }
+    const route = app.routes.find((item) => item.method === req.method && item.match(parsedUrl.pathname));
+    if (!route) {
+      sendJson(res, 404, { success: false, message: 'Not found' });
+      return;
+    }
+    const request = {
+      url: req.url || '/',
+      headers: req.headers,
+      query: Object.fromEntries(parsedUrl.searchParams.entries()),
+      params: route.match(parsedUrl.pathname) || {},
+      body: ['POST', 'PUT', 'PATCH'].includes(req.method || '') ? await readJsonBody(req) : undefined,
+    };
+    const reply = createReply(res);
+    const result = await route.handler(request, reply);
+    if (!res.writableEnded) sendJson(res, reply.statusCode, result);
+  } catch (error) {
+    sendJson(res, error?.statusCode || 500, { success: false, message: error?.message || 'Internal error' });
+  }
+});
+
 async function shutdown() {
   if (closing) return;
   closing = true;
-  await app.close().catch(() => undefined);
+  await new Promise((resolve) => server.close(() => resolve())).catch(() => undefined);
   process.exit(0);
 }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 
 stage('listen:start');
-await app.listen({ port, host });
+await new Promise((resolve, reject) => {
+  server.once('error', reject);
+  server.listen(port, host, resolve);
+});
 const listenElapsedMs = Date.now() - startedAt;
 if (process.env.BRIDGE_REAL_VERIFY_LISTEN_FILE) {
   await writeFileAsync(process.env.BRIDGE_REAL_VERIFY_LISTEN_FILE, JSON.stringify({
