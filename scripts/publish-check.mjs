@@ -34,7 +34,7 @@ Checks:
   package-lock root version matches package version
   release notes exist and name the package version
   HEAD tag matches package version
-  at least one git remote is configured`);
+  at least one git push remote is configured`);
 }
 
 function parseVersion(version) {
@@ -108,14 +108,19 @@ async function main() {
   }
 
   const remotes = await runGit(['remote', '-v']);
-  if (!remotes.stdout) failures.push('no git remote is configured');
+  const pushRemotes = remotes.stdout
+    .split(/\r?\n/g)
+    .filter((line) => /\(push\)$/.test(line));
+  if (pushRemotes.length === 0) {
+    failures.push('no git push remote is configured; add a private remote with `git remote add origin <url>`');
+  }
 
   if (failures.length > 0) {
     throw new Error(`Publish check failed: ${failures.join('; ')}`);
   }
 
   console.log(`publish-check: ${expectedTag} is ready to push`);
-  console.log(remotes.stdout);
+  console.log(pushRemotes.join('\n'));
 }
 
 main().catch((error) => {

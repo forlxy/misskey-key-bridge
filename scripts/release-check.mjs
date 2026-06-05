@@ -45,7 +45,7 @@ function runStep(label, command, args, options = {}) {
   });
 }
 
-async function gitRemoteStatus() {
+async function gitPushRemoteStatus() {
   return await new Promise((resolve) => {
     const child = spawn('git', ['remote', '-v'], {
       cwd: process.cwd(),
@@ -79,7 +79,7 @@ Checks:
   git diff --check
   git diff --cached --check
   optional real verification with npm run verify:real
-  remote presence report`);
+  push remote presence report`);
 }
 
 async function main() {
@@ -111,11 +111,14 @@ async function main() {
   await runStep('diff whitespace check', 'git', ['diff', '--check']);
   await runStep('staged diff whitespace check', 'git', ['diff', '--cached', '--check']);
 
-  const remotes = await gitRemoteStatus();
-  if (remotes) {
-    console.log(`release-check: git remotes available\n${remotes}`);
+  const remotes = await gitPushRemoteStatus();
+  const pushRemotes = remotes
+    .split(/\r?\n/g)
+    .filter((line) => /\(push\)$/.test(line));
+  if (pushRemotes.length > 0) {
+    console.log(`release-check: git push remotes available\n${pushRemotes.join('\n')}`);
   } else {
-    console.log('release-check: no git remote configured; push is not available from this checkout');
+    console.log('release-check: no git push remote configured; push is not available from this checkout');
   }
 }
 

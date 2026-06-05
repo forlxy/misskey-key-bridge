@@ -20,6 +20,21 @@ function execNode(args, options = {}) {
   });
 }
 
+function execGit(args, options = {}) {
+  return new Promise((resolve) => {
+    execFile('git', args, {
+      cwd: options.cwd || process.cwd(),
+      env: process.env,
+    }, (error, stdout, stderr) => {
+      resolve({
+        code: error?.code ?? 0,
+        stdout,
+        stderr,
+      });
+    });
+  });
+}
+
 test('index help exits cleanly', async () => {
   const result = await execNode(['src/index.js', '--help']);
 
@@ -36,6 +51,7 @@ test('release check help exits cleanly', async () => {
   assert.match(result.stdout, /verify:release:real/);
   assert.match(result.stdout, /publish-check\.mjs/);
   assert.match(result.stdout, /git diff --cached --check/);
+  assert.match(result.stdout, /push remote presence report/);
   assert.equal(result.stderr, '');
 });
 
@@ -48,6 +64,7 @@ test('publish check help exits cleanly', async () => {
   assert.match(result.stdout, /current Node version satisfies package engines/);
   assert.match(result.stdout, /package-lock root version/);
   assert.match(result.stdout, /release notes exist and name/);
+  assert.match(result.stdout, /git push remote/);
   assert.equal(result.stderr, '');
 });
 
@@ -195,6 +212,44 @@ test('publish check rejects release notes for another version', async () => {
 
     assert.equal(result.code, 1);
     assert.match(result.stderr, /docs\/release-0\.3\.0\.md does not mention Release 0\.3\.0/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('publish check rejects missing push remote with setup hint', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-publish-check-'));
+  await mkdir(join(dir, 'docs'), { recursive: true });
+  await writeFile(join(dir, 'package.json'), JSON.stringify({
+    name: 'misskey-key-bridge',
+    version: '0.3.0',
+  }), 'utf8');
+  await writeFile(join(dir, 'package-lock.json'), JSON.stringify({
+    name: 'misskey-key-bridge',
+    version: '0.3.0',
+    lockfileVersion: 3,
+    packages: {
+      '': {
+        name: 'misskey-key-bridge',
+        version: '0.3.0',
+      },
+    },
+  }), 'utf8');
+  await writeFile(join(dir, 'docs', 'release-0.3.0.md'), '# Release 0.3.0\n', 'utf8');
+
+  try {
+    assert.equal((await execGit(['init'], { cwd: dir })).code, 0);
+    assert.equal((await execGit(['config', 'user.email', 'test@example.local'], { cwd: dir })).code, 0);
+    assert.equal((await execGit(['config', 'user.name', 'Test User'], { cwd: dir })).code, 0);
+    assert.equal((await execGit(['add', '.'], { cwd: dir })).code, 0);
+    assert.equal((await execGit(['commit', '-m', 'release fixture'], { cwd: dir })).code, 0);
+    assert.equal((await execGit(['tag', 'v0.3.0'], { cwd: dir })).code, 0);
+
+    const result = await execNode([join(process.cwd(), 'scripts/publish-check.mjs')], { cwd: dir });
+
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /no git push remote is configured/);
+    assert.match(result.stderr, /git remote add origin <url>/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

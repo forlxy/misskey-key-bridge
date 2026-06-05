@@ -9,16 +9,16 @@
 
 ## Verification
 
-- Latest `npm run verify:release:real -- config.local.json 300000 5` passed the release gate: release, real verification, publish script syntax, 103 passed / 1 skipped unit tests, bridge-managed real verification, and `git diff --check`.
-- Latest `npm test` passed with 102 passed / 1 skipped unit tests after stream constructor failure and reconnect callback failure recovery checks.
+- Latest `npm run verify:release:real -- config.local.json 300000 5` passed the release gate: release, real verification, publish script syntax, 104 passed / 1 skipped unit tests, bridge-managed real verification, and `git diff --check`.
+- Latest `npm test` passed with 104 passed / 1 skipped unit tests after push remote publish-gate coverage was added.
 - After the stream lifecycle hardening, `npm test` passed with 91 passed / 1 skipped unit tests. Stream lifecycle tests cover stop/start reuse, stop-time socket detachment, and stale socket close events.
-- The latest real verification completed in 104530ms, made the temporary Meta API route healthy through HTTP polling in 99429ms, and overlapped independent checks while Meta API booted.
-- The latest child startup `listen:end` was 83085ms with migration skipped from the cached template; the report measured `healthGapAfterListenMs=16344` with `healthPollDelayMs=100`.
+- The latest real verification completed in 110434ms, made the temporary Meta API route healthy through HTTP polling in 99745ms, and overlapped independent checks while Meta API booted.
+- The latest child startup `listen:end` was 69368ms with migration skipped from the cached template; the report measured `healthGapAfterListenMs=30377` with `healthPollDelayMs=100`.
 - The probe leg started from the `stdout-listen` hint, checked the protected downstream-key list with `downstreamAttempts=1`, and finished successfully before the immediate import-test reused the same preflight cache.
-- Real AI Responses validation returned HTTP 200 through `https://ai2.hhhl.cc/v1/responses` with model `gpt-5.5` in 1871ms.
-- The latest bridge-managed Meta API probe reported `readinessWaitMs=99401`, `readinessElapsedMs=83085`, and `downstreamProbeMs=1851`, so the slow leg was readiness wait rather than protected downstream probing.
-- The latest bridge-managed scan read 5 real room messages in 722ms, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1.
-- `import-test` itself took 13ms internally with 0ms Meta API preflight from the shared cache, 0ms reused AI validation, 10ms import, and 3ms Codex auth update.
+- Real AI Responses validation returned HTTP 200 through `https://ai2.hhhl.cc/v1/responses` with model `gpt-5.5` in 3667ms.
+- The latest bridge-managed Meta API probe reported `readinessWaitMs=99718`, `readinessElapsedMs=69368`, and `downstreamProbeMs=8320`, so the slow leg was readiness wait rather than protected downstream probing.
+- The latest bridge-managed scan read 5 real room messages in 744ms, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1.
+- `import-test` itself took 11ms internally with 0ms Meta API preflight from the shared cache, 0ms reused AI validation, 7ms import, and 4ms Codex auth update.
 
 ## Known Operational Notes
 
@@ -26,7 +26,7 @@
 - A running Meta API service is required for normal `npm start` imports when using the default local config.
 - The bridge-managed real verification path is the preferred local release gate when the normal local Meta API at `127.0.0.1:4000` is not listening.
 - Full sibling `metapi` runtime startup is still the dominant cost on this machine and has shown enough cold-start variance that the documented real verification timeout is 300000ms. The bridge runner narrows the route surface, skips repeated migrations when `.real-verify/metapi-empty-template.sqlite` exists, records the child `listen:end` hint, can begin protected-route checks from that hint, still waits for HTTP health for final readiness evidence, and reuses one Meta API preflight cache across probe/import/scan.
-- This repository has no remote configured yet, so push/release publication is unavailable until a private remote is added.
+- This repository has no git push remote configured yet, so push/release publication is unavailable until a private remote is added.
 - Bridge-managed real verification overlaps in-process checks while Meta API is booting when the reusable empty schema template already exists; on a cold cache it first copies the healthy empty database before running import-test, so the cache cannot inherit a real imported key. The Meta API probe result reports child-side readiness elapsed time, bridge-side readiness wait time, and protected downstream probe time separately.
 - Bridge-managed real verification now polls Meta API health more tightly after the child emits `listen:end`, and reports `healthGapAfterListenMs` plus `healthPollDelayMs` so post-listen readiness lag is visible.
 - Live Misskey Streaming now has a configurable connect timeout and active recovery for constructor failures, socket error events, failed channel subscriptions, failed heartbeat sends, and reconnect callback failures, so runtime recovery does not depend on a later close event.
@@ -34,4 +34,5 @@
 - `npm run verify:publish` checks that `docs/release-0.3.0.md` exists and names `Release 0.3.0` before push, so a version tag is not published with missing or stale release notes.
 - `npm run verify:publish` checks that the current Node runtime satisfies `package.json` engines before push, so publication cannot accidentally run under an unsupported Node major version.
 - `npm run verify:publish` reports a failed `git status` command explicitly, so publication is blocked when repository state cannot be inspected.
+- `npm run verify:publish` requires a push remote, not just a local tag and clean tree; without one it reports the `git remote add origin <url>` setup action.
 - `npm run verify:release` checks whitespace in both unstaged and staged diffs, so staged release fixes cannot bypass `git diff --check`.
