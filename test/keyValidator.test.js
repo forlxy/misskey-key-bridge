@@ -19,14 +19,30 @@ test('validates key with OpenAI-compatible responses response', async () => {
     baseUrl: 'https://api.example.test/v1',
     endpoint: 'responses',
     model: 'test-model',
+    clientRequestId: 'validation-test-1',
+    now: (() => {
+      let clock = 100;
+      return () => {
+        clock += 7;
+        return clock;
+      };
+    })(),
   }, async (url, init) => {
     calls.push({ url: String(url), init });
-    return new Response(JSON.stringify({ id: 'ok' }), { status: 200 });
+    return new Response(JSON.stringify({ id: 'resp-ok' }), {
+      status: 200,
+      headers: { 'x-request-id': 'req-123' },
+    });
   });
 
   assert.equal(result.ok, true);
+  assert.equal(result.requestId, 'req-123');
+  assert.equal(result.clientRequestId, 'validation-test-1');
+  assert.equal(result.responseId, 'resp-ok');
+  assert.equal(result.durationMs, 7);
   assert.equal(calls[0].url, 'https://api.example.test/v1/responses');
   assert.equal(calls[0].init.headers.authorization, 'Bearer sk-valid123');
+  assert.equal(calls[0].init.headers['x-client-request-id'], 'validation-test-1');
   assert.deepEqual(JSON.parse(calls[0].init.body), {
     model: 'test-model',
     input: 'Reply OK.',
@@ -48,6 +64,19 @@ test('can validate through legacy chat completions endpoint', async () => {
   assert.equal(result.ok, true);
   assert.equal(calls[0].url, 'https://api.example.test/v1/chat/completions');
   assert.equal(calls[0].body.messages[0].content, 'Reply OK.');
+});
+
+test('sanitizes configured validation client request id for HTTP headers', async () => {
+  const result = await validateOpenAiCompatibleKey('sk-valid123', {
+    baseUrl: 'https://api.example.test',
+    clientRequestId: '请求-1',
+  }, async (url, init) => {
+    assert.equal(init.headers['x-client-request-id'], '---1');
+    return new Response(JSON.stringify({ id: 'ok' }), { status: 200 });
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.clientRequestId, '---1');
 });
 
 test('rejects non-2xx validation response', async () => {

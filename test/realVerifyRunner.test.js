@@ -4,7 +4,12 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { createMetapiListenHint, scanReportPassed, waitForMetapi } from '../scripts/real-verify-with-metapi.mjs';
+import {
+  createMetapiListenHint,
+  recoverProbeValidationFromImportTest,
+  scanReportPassed,
+  waitForMetapi,
+} from '../scripts/real-verify-with-metapi.mjs';
 
 test('Meta API health polling tightens after listen hint', async () => {
   const child = new EventEmitter();
@@ -66,4 +71,33 @@ test('real verification scan report must include requested real messages without
   assert.equal(scanReportPassed({ scanned: 5, counts: { unmatched: 5 } }, 5), true);
   assert.equal(scanReportPassed({ scanned: 1, counts: { scan_error: 1 } }, 5), false);
   assert.equal(scanReportPassed({ scanned: 4, counts: { unmatched: 4 } }, 5), false);
+});
+
+test('real verification can recover probe validation from import-test validation', () => {
+  const report = recoverProbeValidationFromImportTest({
+    ok: false,
+    checks: [
+      { name: 'misskey', ok: true },
+      { name: 'validation', ok: false, status: 0, message: 'validation timed out after 30000ms' },
+      { name: 'metapi', ok: true },
+    ],
+  }, {
+    ok: true,
+    validation: {
+      ok: true,
+      status: 200,
+      durationMs: 1234,
+      clientRequestId: 'client-1',
+      responseId: 'resp-1',
+    },
+  });
+
+  assert.equal(report.ok, true);
+  const validation = report.checks.find((check) => check.name === 'validation');
+  assert.equal(validation.ok, true);
+  assert.equal(validation.recoveredFromImportTest, true);
+  assert.equal(validation.previousMessage, 'validation timed out after 30000ms');
+  assert.equal(validation.clientRequestId, 'client-1');
+  assert.equal(validation.responseId, 'resp-1');
+  assert.equal(validation.validationDurationMs, 1234);
 });

@@ -69,7 +69,10 @@ test('runs real probe checks with injected transport', async () => {
         }]), { status: 200 });
       }
       if (String(url).endsWith('/v1/responses')) {
-        return new Response(JSON.stringify({ id: 'resp-1' }), { status: 200 });
+        return new Response(JSON.stringify({ id: 'resp-1' }), {
+          status: 200,
+          headers: { 'x-request-id': 'req-probe-1' },
+        });
       }
       if (String(url).endsWith('/api/desktop/health')) {
         return new Response(JSON.stringify({ ok: true }), { status: 200 });
@@ -87,6 +90,10 @@ test('runs real probe checks with injected transport', async () => {
   assert.equal(report.checks.find((check) => check.name === 'misskey').streamCheck.ok, true);
   assert.equal(report.checks.find((check) => check.name === 'misskey').streamCheck.host, 'misskey.example');
   assert.equal(report.checks.find((check) => check.name === 'misskey').streamCheck.subscribedChannels, 1);
+  assert.equal(report.checks.find((check) => check.name === 'validation').requestId, 'req-probe-1');
+  assert.equal(report.checks.find((check) => check.name === 'validation').responseId, 'resp-1');
+  assert.equal(typeof report.checks.find((check) => check.name === 'validation').clientRequestId, 'string');
+  assert.equal(typeof report.checks.find((check) => check.name === 'validation').validationDurationMs, 'number');
   assert.equal(JSON.stringify(report.checks.find((check) => check.name === 'misskey').streamCheck).includes('misskey-token'), false);
   assert.deepEqual(OpenWebSocket.instances.map((socket) => socket.sent.map((message) => JSON.parse(message))), [[{
     type: 'connect',

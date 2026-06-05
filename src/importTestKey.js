@@ -17,6 +17,10 @@ function summarizeValidationResult(validation) {
   return {
     ok: true,
     status: validation.status,
+    ...(validation.durationMs !== undefined ? { durationMs: validation.durationMs } : {}),
+    ...(validation.requestId ? { requestId: validation.requestId } : {}),
+    ...(validation.clientRequestId ? { clientRequestId: validation.clientRequestId } : {}),
+    ...(validation.responseId ? { responseId: validation.responseId } : {}),
     ...(validation.reusedFromProbe ? { reusedFromProbe: true } : {}),
   };
 }
@@ -82,7 +86,7 @@ export async function importConfiguredTestKey(config, deps = {}) {
       ok: false,
       status: 'import_failed',
       keyMasked: maskKey(key),
-      validation: { ok: true, status: validation.status },
+      validation: summarizeValidationResult(validation),
       message: error?.message || String(error),
     });
   }
@@ -99,7 +103,7 @@ export async function importConfiguredTestKey(config, deps = {}) {
       ok: false,
       status: 'codex_auth_failed',
       keyMasked: maskKey(key),
-      validation: { ok: true, status: validation.status },
+      validation: summarizeValidationResult(validation),
       imported: summarizeImportResult(imported),
       message: error?.message || String(error),
     });

@@ -371,7 +371,36 @@ function cachedProbeValidation(probeReport, expectedKey) {
   return {
     ok: true,
     status: validation.status,
+    ...(validation.validationDurationMs !== undefined ? { durationMs: validation.validationDurationMs } : {}),
+    ...(validation.requestId ? { requestId: validation.requestId } : {}),
+    ...(validation.clientRequestId ? { clientRequestId: validation.clientRequestId } : {}),
+    ...(validation.responseId ? { responseId: validation.responseId } : {}),
     reusedFromProbe: true,
+  };
+}
+
+export function recoverProbeValidationFromImportTest(probeReport, importReport) {
+  const validation = probeReport?.checks?.find((check) => check.name === 'validation');
+  const importValidation = importReport?.validation;
+  if (!validation || validation.ok || !importValidation?.ok) return probeReport;
+  return {
+    ...probeReport,
+    ok: probeReport.checks.every((check) => check.name === 'validation' || check.ok),
+    checks: probeReport.checks.map((check) => {
+      if (check.name !== 'validation') return check;
+      return {
+        ...check,
+        ok: true,
+        status: importValidation.status,
+        ...(importValidation.durationMs !== undefined ? { validationDurationMs: importValidation.durationMs } : {}),
+        ...(importValidation.requestId ? { requestId: importValidation.requestId } : {}),
+        ...(importValidation.clientRequestId ? { clientRequestId: importValidation.clientRequestId } : {}),
+        ...(importValidation.responseId ? { responseId: importValidation.responseId } : {}),
+        recoveredFromImportTest: true,
+        previousMessage: check.message,
+        message: undefined,
+      };
+    }),
   };
 }
 
@@ -406,6 +435,16 @@ async function runInProcessChecks(options, env, config, readyPromise = null) {
         return probeMetapiAfterRouteStart(probeConfig, fetchImpl, readyPromise);
       },
     } : {});
+    const scanStartedAt = Date.now();
+    const keyRegistry = createKeyRegistry(checkConfig.key?.dedupe || {});
+    const eventQueue = createAsyncQueue(checkConfig.runtime?.eventQueue || {});
+    const scanPromise = settlePromise(scanConfiguredRooms(checkConfig, (event) => eventQueue.add(() => handleMisskeyEvent(event, checkConfig, {
+      keyRegistry,
+      metapiPreflight,
+    })), {
+      limit: options.scanLimit,
+      onError: () => {},
+    }));
     const probeStartedAt = Date.now();
     const probeReport = await runRealProbe(checkConfig, { probeMetapi: metapiPreflight });
     const validationFromProbe = cachedProbeValidation(probeReport, resolveValidationKey(checkConfig));
@@ -414,16 +453,10 @@ async function runInProcessChecks(options, env, config, readyPromise = null) {
       probeMetapi: metapiPreflight,
       ...(validationFromProbe ? { validateKey: async () => validationFromProbe } : {}),
     });
-    const scanStartedAt = Date.now();
-    const keyRegistry = createKeyRegistry(checkConfig.key?.dedupe || {});
-    const eventQueue = createAsyncQueue(checkConfig.runtime?.eventQueue || {});
-    const results = await scanConfiguredRooms(checkConfig, (event) => eventQueue.add(() => handleMisskeyEvent(event, checkConfig, {
-      keyRegistry,
-      metapiPreflight,
-    })), {
-      limit: options.scanLimit,
-      onError: () => {},
-    });
+    const finalProbeReport = recoverProbeValidationFromImportTest(probeReport, importReport);
+    const scanSettled = await scanPromise;
+    if (scanSettled.error) throw scanSettled.error;
+    const results = scanSettled.value;
     const counts = results.reduce((acc, item) => {
       acc[item.status] = (acc[item.status] || 0) + 1;
       return acc;
@@ -432,14 +465,15 @@ async function runInProcessChecks(options, env, config, readyPromise = null) {
       scanned: results.length,
       counts,
       durationMs: Math.max(0, Date.now() - scanStartedAt),
+      overlappedProbeImport: true,
       queue: eventQueue.stats(),
       metapiPreflight: metapiPreflight.stats(),
     };
     return {
       probe: {
-        code: probeReport.ok ? 0 : 1,
+        code: finalProbeReport.ok ? 0 : 1,
         durationMs: Math.max(0, Date.now() - probeStartedAt),
-        report: probeReport,
+        report: finalProbeReport,
         stderr: '',
       },
       importTest: {

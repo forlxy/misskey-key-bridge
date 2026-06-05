@@ -50,13 +50,13 @@ npm run verify:release:real -- config.local.json 300000 5
 npm run verify:publish
 ```
 
-`probe` checks Misskey identity, configured rooms, recent room history, Streaming subscription, validation, Meta API, and Codex auth.
+`probe` checks Misskey identity, configured rooms, recent room history, Streaming subscription, validation, Meta API, and Codex auth. Validation reports include request ids and durations when the provider returns them, but never print the full key.
 
 `scan` reads recent real room messages through `chat/messages/room-timeline` and sends them through the same matching pipeline used by live events.
 
-`import-test` validates `OPENAI_API_KEY` or `validation.testKey`, imports it into Meta API, and updates Codex auth when configured. It requires the configured Meta API service to be reachable.
+`import-test` validates `OPENAI_API_KEY` or `validation.testKey`, imports it into Meta API, and updates Codex auth when configured. It requires the configured Meta API service to be reachable and reports validation request ids for real-provider troubleshooting.
 
-`verify:real` starts a temporary sibling Meta API downstream-key route on loopback, applies local environment overrides, runs probe/import-test/scan against real Misskey and AI settings, and stops only the child process it started. It keeps the migrated empty SQLite template in `.real-verify/` to avoid repeated migration cost.
+`verify:real` starts a temporary sibling Meta API downstream-key route on loopback, applies local environment overrides, runs probe/import-test/scan against real Misskey and AI settings, and stops only the child process it started. It keeps the migrated empty SQLite template in `.real-verify/` to avoid repeated migration cost and overlaps the real scan with probe/import checks where the in-process runner can do so safely.
 
 ## Runtime
 

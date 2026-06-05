@@ -30,7 +30,14 @@ test('validates, imports, and updates codex auth for configured test key', async
     probeMetapi: async () => ({ ok: true }),
     validateKey: async (key) => {
       calls.push(['validate', key]);
-      return { ok: true, status: 200 };
+      return {
+        ok: true,
+        status: 200,
+        durationMs: 17,
+        requestId: 'req-import-test',
+        clientRequestId: 'client-import-test',
+        responseId: 'resp-import-test',
+      };
     },
     importKey: async (key) => {
       calls.push(['import', key]);
@@ -50,6 +57,14 @@ test('validates, imports, and updates codex auth for configured test key', async
     action: 'created',
     id: 'key-1',
     message: undefined,
+  });
+  assert.deepEqual(report.validation, {
+    ok: true,
+    status: 200,
+    durationMs: 17,
+    requestId: 'req-import-test',
+    clientRequestId: 'client-import-test',
+    responseId: 'resp-import-test',
   });
   assert.equal(report.durationMs, 45);
   assert.deepEqual(report.timings, {
@@ -177,7 +192,15 @@ test('can skip Meta API preflight for compatibility', async () => {
 test('reports when import test reuses a prior real validation result', async () => {
   const report = await importConfiguredTestKey(config, {
     probeMetapi: async () => ({ ok: true }),
-    validateKey: async () => ({ ok: true, status: 200, reusedFromProbe: true }),
+    validateKey: async () => ({
+      ok: true,
+      status: 200,
+      durationMs: 11,
+      requestId: 'req-reused',
+      clientRequestId: 'client-reused',
+      responseId: 'resp-reused',
+      reusedFromProbe: true,
+    }),
     importKey: async () => ({ success: true, action: 'updated', item: { id: 'key-1' } }),
     updateCodexAuthKey: async () => ({ path: 'unused' }),
   });
@@ -186,6 +209,10 @@ test('reports when import test reuses a prior real validation result', async () 
   assert.deepEqual(report.validation, {
     ok: true,
     status: 200,
+    durationMs: 11,
+    requestId: 'req-reused',
+    clientRequestId: 'client-reused',
+    responseId: 'resp-reused',
     reusedFromProbe: true,
   });
 });
