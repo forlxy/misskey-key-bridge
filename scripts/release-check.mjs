@@ -95,6 +95,7 @@ async function main() {
   await runStep('release script syntax', process.execPath, ['--check', 'scripts/release-check.mjs']);
   await runStep('real verification script syntax', process.execPath, ['--check', 'scripts/real-verify-with-metapi.mjs']);
   await runStep('publish script syntax', process.execPath, ['--check', 'scripts/publish-check.mjs']);
+  await runStep('private publish script syntax', process.execPath, ['--check', 'scripts/publish-private.mjs']);
   await rm(testTmpDir, { recursive: true, force: true });
   await mkdir(testTmpDir, { recursive: true });
   await runStep('unit tests', process.execPath, ['--test'], {

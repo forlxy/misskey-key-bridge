@@ -77,6 +77,15 @@ test('publish check help exits cleanly', async () => {
   assert.equal(result.stderr, '');
 });
 
+test('private publish help exits cleanly', async () => {
+  const result = await execNode(['scripts/publish-private.mjs', '--help']);
+
+  assert.equal(result.code, 0);
+  assert.match(result.stdout, /publish:private/);
+  assert.match(result.stdout, /pushes the current branch/);
+  assert.equal(result.stderr, '');
+});
+
 test('publish check rejects unsatisfied Node engine', async () => {
   const dir = await makeTempDir('bridge-publish-check-');
   await mkdir(join(dir, 'docs'), { recursive: true });
@@ -330,6 +339,64 @@ test('publish check accepts matching version tag when other tags also point at H
     assert.equal(result.stderr.includes('HEAD is not tagged as v0.3.0'), false);
     assert.match(result.stderr, /no git push remote is configured/);
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('private publish pushes current branch and version tag to configured remote', async () => {
+  const remoteDir = await makeTempDir('bridge-private-publish-remote-');
+  const dir = await makeTempDir('bridge-private-publish-work-');
+  await mkdir(join(dir, 'docs'), { recursive: true });
+  await mkdir(join(dir, 'scripts'), { recursive: true });
+  await writeFile(join(dir, 'package.json'), JSON.stringify({
+    name: 'misskey-key-bridge',
+    version: '0.3.0',
+    engines: {
+      node: '>=22.0.0',
+    },
+  }), 'utf8');
+  await writeFile(join(dir, 'package-lock.json'), JSON.stringify({
+    name: 'misskey-key-bridge',
+    version: '0.3.0',
+    lockfileVersion: 3,
+    packages: {
+      '': {
+        name: 'misskey-key-bridge',
+        version: '0.3.0',
+      },
+    },
+  }), 'utf8');
+  await writeFile(join(dir, 'docs', 'release-0.3.0.md'), '# Release 0.3.0\n', 'utf8');
+  await writeFile(join(dir, 'scripts', 'publish-check.mjs'), `
+import { spawnSync } from 'node:child_process';
+const status = spawnSync('git', ['status', '--short'], { encoding: 'utf8' });
+if (status.status !== 0) process.exit(1);
+if (status.stdout.trim()) {
+  console.error('fatal: Publish check failed: git worktree is not clean');
+  process.exit(1);
+}
+console.log('publish-check: fixture ready');
+`, 'utf8');
+
+  try {
+    assert.equal((await execGit(['init', '--bare'], { cwd: remoteDir })).code, 0);
+    assert.equal((await execGit(['init'], { cwd: dir })).code, 0);
+    assert.equal((await execGit(['config', 'user.email', 'test@example.local'], { cwd: dir })).code, 0);
+    assert.equal((await execGit(['config', 'user.name', 'Test User'], { cwd: dir })).code, 0);
+    assert.equal((await execGit(['add', '.'], { cwd: dir })).code, 0);
+    assert.equal((await execGit(['commit', '-m', 'release fixture'], { cwd: dir })).code, 0);
+    assert.equal((await execGit(['tag', 'v0.3.0'], { cwd: dir })).code, 0);
+    assert.equal((await execGit(['remote', 'add', 'origin', remoteDir], { cwd: dir })).code, 0);
+
+    const result = await execNode([join(process.cwd(), 'scripts/publish-private.mjs')], { cwd: dir });
+    const remoteHeads = await execGit(['--git-dir', remoteDir, 'show-ref']);
+
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /publish-private: pushed/);
+    assert.match(remoteHeads.stdout, /refs\/heads\/master|refs\/heads\/main/);
+    assert.match(remoteHeads.stdout, /refs\/tags\/v0\.3\.0/);
+  } finally {
+    await rm(remoteDir, { recursive: true, force: true });
     await rm(dir, { recursive: true, force: true });
   }
 });

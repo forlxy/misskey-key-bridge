@@ -50,6 +50,7 @@ npm run verify:real -- config.local.json 300000 5
 npm run verify:release
 npm run verify:release:real -- config.local.json 300000 5
 npm run verify:publish
+npm run publish:private
 ```
 
 `probe` checks Misskey identity, configured rooms, recent room history, Streaming subscription, validation, Meta API, and Codex auth. Validation reports include request ids, retry attempts, and durations when the provider returns them, but never print the full key.
@@ -79,4 +80,4 @@ npm run verify:release:real -- config.local.json 300000 5
 
 The normal local Meta API at `127.0.0.1:4000` may be stopped; `verify:real` is the bridge-managed real path for that case.
 
-`npm run verify:release` checks script syntax, unit tests, and whitespace in both unstaged and staged diffs. `npm run verify:publish` checks that the current Node runtime satisfies `package.json` engines, the worktree is clean, `package-lock.json` matches `package.json`, `docs/release-X.Y.Z.md` exists and names the same version, HEAD has the matching `vX.Y.Z` tag, and a git push remote is configured. It does not push by itself.
+`npm run verify:release` checks script syntax, unit tests, and whitespace in both unstaged and staged diffs. `npm run verify:publish` checks that the current Node runtime satisfies `package.json` engines, the worktree is clean, `package-lock.json` matches `package.json`, `docs/release-X.Y.Z.md` exists and names the same version, HEAD has the matching `vX.Y.Z` tag, and a git push remote is configured. It does not push by itself. `npm run publish:private` runs the publish check, then pushes the current branch and matching version tag to the first configured git push remote.

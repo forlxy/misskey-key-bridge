@@ -16,6 +16,7 @@
     "verify:release": "node scripts/release-check.mjs",
     "verify:release:real": "node scripts/release-check.mjs --real",
     "verify:publish": "node scripts/publish-check.mjs",
+    "publish:private": "node scripts/publish-private.mjs",
     "test": "node --test"
   }
 }
