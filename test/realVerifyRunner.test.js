@@ -8,6 +8,7 @@ import {
   createMetapiListenHint,
   recoverProbeValidationFromImportTest,
   scanReportPassed,
+  stopChild,
   waitForMetapi,
 } from '../scripts/real-verify-with-metapi.mjs';
 
@@ -100,4 +101,43 @@ test('real verification can recover probe validation from import-test validation
   assert.equal(validation.clientRequestId, 'client-1');
   assert.equal(validation.responseId, 'resp-1');
   assert.equal(validation.validationDurationMs, 1234);
+});
+
+test('real verification stop waits for exit after registering listener', async () => {
+  const child = new EventEmitter();
+  child.exitCode = null;
+  child.signalCode = null;
+  const signals = [];
+  child.kill = (signal) => {
+    signals.push(signal);
+    assert.equal(child.listenerCount('exit'), 1);
+    child.exitCode = 0;
+    child.emit('exit', 0, null);
+    return true;
+  };
+
+  await stopChild(child);
+
+  assert.deepEqual(signals, ['SIGTERM']);
+});
+
+test('real verification stop does not escalate after observed SIGTERM exit', async () => {
+  const child = new EventEmitter();
+  child.exitCode = null;
+  child.signalCode = null;
+  const signals = [];
+  child.kill = (signal) => {
+    signals.push(signal);
+    if (signal === 'SIGTERM') {
+      queueMicrotask(() => {
+        child.signalCode = signal;
+        child.emit('exit', null, signal);
+      });
+    }
+    return true;
+  };
+
+  await stopChild(child);
+
+  assert.deepEqual(signals, ['SIGTERM']);
 });

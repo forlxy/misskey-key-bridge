@@ -537,16 +537,23 @@ function parseLastJsonObject(text) {
   }
 }
 
-async function stopChild(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  child.kill('SIGTERM');
-  const exited = await Promise.race([
+function waitForChildExit(child, timeoutMs) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+  return Promise.race([
     new Promise((resolveExit) => child.once('exit', () => resolveExit(true))),
-    sleep(2000).then(() => false),
+    sleep(timeoutMs).then(() => child.exitCode !== null || child.signalCode !== null),
   ]);
+}
+
+export async function stopChild(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const exitedAfterTerm = waitForChildExit(child, 2000);
+  child.kill('SIGTERM');
+  const exited = await exitedAfterTerm;
   if (!exited) {
+    const exitedAfterKill = waitForChildExit(child, 2000);
     child.kill('SIGKILL');
-    await new Promise((resolveExit) => child.once('exit', resolveExit));
+    await exitedAfterKill;
   }
 }
 
