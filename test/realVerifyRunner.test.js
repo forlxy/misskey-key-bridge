@@ -68,6 +68,27 @@ test('Meta API listen hint can come from readiness file before stdout', async ()
   }
 });
 
+test('Meta API listen hint can come from IPC before stdout', async () => {
+  const child = new EventEmitter();
+  child.stdout = new EventEmitter();
+  child.exitCode = null;
+  child.signalCode = null;
+
+  const hint = createMetapiListenHint(child, { parentStartedAt: 100, now: () => 130 });
+  child.emit('message', { type: 'listen', elapsedMs: 25 });
+  child.stdout.emit('data', '[minimal-metapi] listen:end 127.0.0.1:49100 +50ms');
+  const result = await hint.promise;
+
+  assert.deepEqual(result, {
+    readySource: 'ipc-listen',
+    elapsedMs: 25,
+    receivedMs: 30,
+    lagMs: 5,
+  });
+  assert.equal(child.stdout.listenerCount('data'), 0);
+  hint.stop();
+});
+
 test('real verification scan report must include requested real messages without scan errors', () => {
   assert.equal(scanReportPassed({ scanned: 5, counts: { unmatched: 5 } }, 5), true);
   assert.equal(scanReportPassed({ scanned: 1, counts: { scan_error: 1 } }, 5), false);

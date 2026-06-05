@@ -79,6 +79,7 @@ export function createMetapiListenHint(child, options = {}) {
   const cleanup = () => {
     stopped = true;
     child.stdout?.off?.('data', onData);
+    child.off?.('message', onMessage);
   };
   const finish = (hint) => {
     if (settled) return;
@@ -99,7 +100,13 @@ export function createMetapiListenHint(child, options = {}) {
     }
     if (buffer.length > 20000) buffer = buffer.slice(-10000);
   }
+  function onMessage(message) {
+    if (message?.type === 'listen' && Number.isFinite(message.elapsedMs)) {
+      finish({ readySource: 'ipc-listen', elapsedMs: message.elapsedMs });
+    }
+  }
   child.stdout?.on?.('data', onData);
+  child.on?.('message', onMessage);
   if (options.filePath) {
     void pollListenFile(options.filePath);
   }
@@ -625,6 +632,7 @@ if (process.env.BRIDGE_REAL_VERIFY_LISTEN_FILE) {
     elapsedMs: listenElapsedMs
   }), 'utf8');
 }
+process.send?.({ type: 'listen', elapsedMs: listenElapsedMs });
 stage(\`listen:end \${host}:\${port}\`);
 `, 'utf8');
   return childPath;
@@ -700,6 +708,7 @@ async function main() {
       BRIDGE_REAL_VERIFY_LISTEN_FILE: listenHintPath,
     },
     shell: false,
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     windowsHide: true,
   });
   let metapiStdout = '';
