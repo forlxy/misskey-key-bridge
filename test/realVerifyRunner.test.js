@@ -8,6 +8,7 @@ import { makeTempDir } from '../test-support/tempDir.js';
 import {
   createMetapiListenHint,
   recoverProbeValidationFromImportTest,
+  runRealProbeWithGatedMetapi,
   scanReportPassed,
   stopChild,
   waitForMetapi,
@@ -43,6 +44,32 @@ test('Meta API health polling tightens after listen hint', async () => {
   assert.equal(health.healthPollDelayMs, 50);
   assert.equal(typeof health.healthGapAfterListenMs, 'number');
   assert.deepEqual(sleepCalls, [50]);
+});
+
+test('Meta API health timing can use the child spawn baseline', async () => {
+  const child = new EventEmitter();
+  child.exitCode = null;
+  child.signalCode = null;
+  let calls = 0;
+
+  const health = await waitForMetapi(
+    'http://127.0.0.1:49999',
+    child,
+    10000,
+    Promise.resolve({ readySource: 'tcp-listen', elapsedMs: 40, receivedMs: 40 }),
+    {
+      parentStartedAt: 100,
+      now: () => 150,
+      fetch: async () => {
+        calls += 1;
+        return new Response(JSON.stringify({ ok: calls >= 2 }), { status: calls >= 2 ? 200 : 503 });
+      },
+      sleep: async () => {},
+    },
+  );
+
+  assert.equal(health.readyMs, 50);
+  assert.equal(health.healthGapAfterListenMs, 10);
 });
 
 test('Meta API listen hint can come from readiness file before stdout', async () => {
@@ -150,6 +177,65 @@ test('real verification can recover probe validation from import-test validation
   assert.equal(validation.clientRequestId, 'client-1');
   assert.equal(validation.responseId, 'resp-1');
   assert.equal(validation.validationDurationMs, 1234);
+});
+
+test('real probe can start non-Meta checks before the Meta API gate opens', async () => {
+  const calls = [];
+  let releaseMetapi;
+  const metapiReady = new Promise((resolve) => {
+    releaseMetapi = resolve;
+  });
+  const probePromise = runRealProbeWithGatedMetapi({
+    misskey: {
+      baseUrl: 'https://misskey.example',
+      token: 'token',
+      channels: [],
+      probeStreaming: false,
+    },
+    match: {
+      roomIds: [],
+    },
+    validation: {
+      baseUrl: 'https://api.example/v1',
+      endpoint: 'responses',
+      model: 'gpt-5.5',
+      testKey: 'sk-valid123',
+    },
+    metapi: {
+      baseUrl: 'http://127.0.0.1:4000',
+      token: 'admin-token',
+    },
+    codexAuth: {
+      path: process.cwd(),
+    },
+  }, async () => {
+    calls.push('metapi');
+    return { name: 'metapi', ok: true };
+  }, metapiReady, {
+    fetch: async (url) => {
+      if (String(url).endsWith('/api/i')) {
+        calls.push('misskey');
+        return new Response(JSON.stringify({ username: 'tester' }), { status: 200 });
+      }
+      if (String(url).endsWith('/responses')) {
+        calls.push('validation');
+        return new Response(JSON.stringify({ id: 'resp_1' }), { status: 200 });
+      }
+      throw new Error(`unexpected fetch ${url}`);
+    },
+  });
+
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.includes('misskey'), true);
+  assert.equal(calls.includes('validation'), true);
+  assert.equal(calls.includes('metapi'), false);
+
+  releaseMetapi();
+  const report = await probePromise;
+
+  assert.equal(report.ok, true);
+  assert.equal(calls.includes('metapi'), true);
+  assert.equal(typeof report.checks.find((check) => check.name === 'metapi').metapiGateWaitMs, 'number');
 });
 
 test('real verification stop waits for exit after registering listener', async () => {

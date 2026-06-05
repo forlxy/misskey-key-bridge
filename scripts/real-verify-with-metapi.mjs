@@ -11,7 +11,7 @@ import { importConfiguredTestKey } from '../src/importTestKey.js';
 import { scanConfiguredRooms } from '../src/misskeyChatHistory.js';
 import { createMetapiPreflight } from '../src/metapiPreflight.js';
 import { handleMisskeyEvent } from '../src/pipeline.js';
-import { runRealProbe } from '../src/realProbe.js';
+import { probeCodexAuth, probeMisskey, probeValidation } from '../src/realProbe.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const HEALTH_BEFORE_LISTEN_MAX_POLL_MS = 1000;
@@ -51,6 +51,20 @@ function parseArgs(argv) {
 
 function sleep(ms) {
   return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
+}
+
+function createDeferred() {
+  let resolveDeferred;
+  let rejectDeferred;
+  const promise = new Promise((resolve, reject) => {
+    resolveDeferred = resolve;
+    rejectDeferred = reject;
+  });
+  return {
+    promise,
+    resolve: resolveDeferred,
+    reject: rejectDeferred,
+  };
 }
 
 async function getFreeLoopbackPort() {
@@ -185,7 +199,8 @@ function canConnect(host, port, timeoutMs) {
 }
 
 export async function waitForMetapi(baseUrl, child, timeoutMs, listenHintPromise, deps = {}) {
-  const startedAt = Date.now();
+  const now = deps.now || Date.now;
+  const startedAt = deps.parentStartedAt || now();
   const fetchImpl = deps.fetch || globalThis.fetch;
   const sleepImpl = deps.sleep || sleep;
   let attempts = 0;
@@ -194,14 +209,14 @@ export async function waitForMetapi(baseUrl, child, timeoutMs, listenHintPromise
     listenHint = hint || null;
     return listenHint;
   });
-  while (Date.now() - startedAt < timeoutMs) {
+  while (now() - startedAt < timeoutMs) {
     attempts += 1;
     const hadListenHint = Boolean(listenHint);
     if (child.exitCode !== null || child.signalCode !== null) {
       throw new Error(`Meta API exited before health passed: exit=${child.exitCode} signal=${child.signalCode}`);
     }
     try {
-      const remainingMs = Math.max(1, timeoutMs - (Date.now() - startedAt));
+      const remainingMs = Math.max(1, timeoutMs - (now() - startedAt));
       const attemptTimeout = Math.min(listenHint ? 2000 : 500, remainingMs);
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(new Error(`Meta API health probe timed out after ${attemptTimeout}ms`)), attemptTimeout);
@@ -210,7 +225,7 @@ export async function waitForMetapi(baseUrl, child, timeoutMs, listenHintPromise
         const response = await fetchImpl(`${baseUrl}/api/desktop/health`, { signal: controller.signal });
         const body = await response.json().catch(() => null);
         if (response.status === 200 && body?.ok === true) {
-          const readyMs = Date.now() - startedAt;
+          const readyMs = now() - startedAt;
           return {
             attempts,
             readyMs,
@@ -398,6 +413,43 @@ async function probeMetapiAfterRouteStart(config, fetchImpl, readyPromise) {
   };
 }
 
+export async function runRealProbeWithGatedMetapi(config, metapiPreflight, metapiReadyPromise, deps = {}) {
+  const fetchImpl = deps.fetch || globalThis.fetch;
+  const WebSocketImpl = deps.WebSocketImpl || globalThis.WebSocket;
+  const now = deps.now || Date.now;
+  const startedAt = now();
+  const checkFns = [
+    ['misskey', () => probeMisskey(config, fetchImpl, { WebSocketImpl })],
+    ['validation', () => probeValidation(config, fetchImpl)],
+    ['metapi', async () => {
+      const gateStartedAt = now();
+      await metapiReadyPromise;
+      const metapiGateWaitMs = Math.max(0, now() - gateStartedAt);
+      const report = await metapiPreflight();
+      return { ...report, metapiGateWaitMs };
+    }],
+    ['codexAuth', () => probeCodexAuth(config)],
+  ];
+  const checks = await Promise.all(checkFns.map(async ([name, check]) => {
+    const checkStartedAt = now();
+    try {
+      return { ...await check(), durationMs: Math.max(0, now() - checkStartedAt) };
+    } catch (error) {
+      return {
+        name,
+        ok: false,
+        message: error?.message || String(error),
+        durationMs: Math.max(0, now() - checkStartedAt),
+      };
+    }
+  }));
+  return {
+    ok: checks.every((check) => check.ok),
+    durationMs: Math.max(0, now() - startedAt),
+    checks,
+  };
+}
+
 async function withTemporaryEnv(env, action) {
   const previousEnv = {};
   for (const key of Object.keys(env)) {
@@ -495,7 +547,7 @@ export function scanReportPassed(scanReport, expectedLimit) {
   return scanned >= expected && scanErrors === 0;
 }
 
-async function runInProcessChecks(options, env, config, readyPromise = null) {
+async function runInProcessChecks(options, env, config, readyPromise = null, metapiReadyPromise = readyPromise) {
   return await withTemporaryEnv({
     METAPI_BASE_URL: env.METAPI_BASE_URL,
     METAPI_TOKEN: env.METAPI_TOKEN,
@@ -506,13 +558,17 @@ async function runInProcessChecks(options, env, config, readyPromise = null) {
         return probeMetapiAfterRouteStart(probeConfig, fetchImpl, readyPromise);
       },
     } : {});
+    const gatedMetapiPreflight = async () => {
+      if (metapiReadyPromise) await metapiReadyPromise;
+      return await metapiPreflight();
+    };
     const scanStartedAt = Date.now();
     const keyRegistry = createKeyRegistry(checkConfig.key?.dedupe || {});
     const eventQueue = createAsyncQueue(checkConfig.runtime?.eventQueue || {});
     const scanPromise = settlePromise((async () => {
       const results = await scanConfiguredRooms(checkConfig, (event) => eventQueue.add(() => handleMisskeyEvent(event, checkConfig, {
         keyRegistry,
-        metapiPreflight,
+        metapiPreflight: gatedMetapiPreflight,
       })), {
         limit: options.scanLimit,
         onError: () => {},
@@ -523,8 +579,11 @@ async function runInProcessChecks(options, env, config, readyPromise = null) {
       };
     })());
     const probeStartedAt = Date.now();
-    const probeReport = await runRealProbe(checkConfig, { probeMetapi: metapiPreflight });
+    const probeReport = readyPromise
+      ? await runRealProbeWithGatedMetapi(checkConfig, metapiPreflight, metapiReadyPromise || readyPromise)
+      : await runRealProbeWithGatedMetapi(checkConfig, metapiPreflight, Promise.resolve());
     const validationFromProbe = cachedProbeValidation(probeReport, resolveValidationKey(checkConfig));
+    if (metapiReadyPromise) await metapiReadyPromise;
     const importStartedAt = Date.now();
     const importReport = await importConfiguredTestKey(checkConfig, {
       probeMetapi: metapiPreflight,
@@ -787,21 +846,25 @@ async function main() {
     listenHint.promise,
     tcpListenHintPromise,
   ]);
+  const templateReady = createDeferred();
+  templateReady.promise.catch(() => undefined);
 
   try {
-    const healthPromise = waitForMetapi(baseUrl, metapi, options.timeoutMs, firstListenHintPromise).catch((error) => {
+    const healthPromise = waitForMetapi(baseUrl, metapi, options.timeoutMs, firstListenHintPromise, { parentStartedAt: metapiSpawnedAt }).catch((error) => {
       throw new Error(`${error?.message || String(error)}; pid=${metapi.pid}; port=${port}; stdout=${stdoutPath}; stderr=${stderrPath}`);
     });
     const routeStartPromise = waitForRouteStart(metapi, healthPromise, firstListenHintPromise);
-    const checksCanOverlapStartup = templateExists && !options.subprocessChecks;
-    let checksPromise = checksCanOverlapStartup ? settlePromise(runInProcessChecks(options, env, verifiedConfig, routeStartPromise)) : null;
+    const checksCanOverlapStartup = !options.subprocessChecks;
+    const metapiReadyPromise = templateExists ? routeStartPromise : templateReady.promise;
+    let checksPromise = checksCanOverlapStartup ? settlePromise(runInProcessChecks(options, env, verifiedConfig, routeStartPromise, metapiReadyPromise)) : null;
     const health = await healthPromise;
     if (!existsSync(templateDbPath) && existsSync(metapiDbPath)) {
       await mkdir(cacheDir, { recursive: true });
       await copyFile(metapiDbPath, templateDbPath);
     }
+    templateReady.resolve();
     if (!checksPromise && !options.subprocessChecks) {
-      checksPromise = settlePromise(runInProcessChecks(options, env, verifiedConfig));
+      checksPromise = settlePromise(runInProcessChecks(options, env, verifiedConfig, null, Promise.resolve()));
     }
     const checks = options.subprocessChecks ? await runSubprocessChecks(options, env) : await checksPromise;
     if (checks.error) throw checks.error;
@@ -824,6 +887,8 @@ async function main() {
         ...(health.healthPollDelayMs !== undefined ? { healthPollDelayMs: health.healthPollDelayMs } : {}),
         checksOverlappedStartup: checksCanOverlapStartup,
         checksOverlappedScan: true,
+        templateCacheHit: templateExists,
+        metapiChecksWaitedForTemplate: !templateExists && !options.subprocessChecks,
         tempRoot,
         startupStages: parseStartupStages(metapiStdout),
         stdoutPath,
@@ -840,6 +905,7 @@ async function main() {
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.ok ? 0 : 1;
   } finally {
+    templateReady.reject(new Error('Meta API verification stopped before template became ready'));
     listenHint.stop();
     await stopChild(metapi);
     await rm(resolve(tempRoot, 'metapi-data'), { recursive: true, force: true });

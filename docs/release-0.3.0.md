@@ -9,17 +9,17 @@
 
 ## Verification
 
-- Latest `npm run verify:release:real -- config.local.json 300000 5` passed the release gate: release, real verification, publish script syntax, 116 passed / 1 skipped unit tests, bridge-managed real verification, and `git diff --check`.
-- Latest `npm run verify:release` passed with 116 passed / 1 skipped unit tests after TCP listen hint fallback coverage was added.
+- Latest `npm run verify:release:real -- config.local.json 300000 5` passed the release gate: release, real verification, publish script syntax, 118 passed / 1 skipped unit tests, bridge-managed real verification, and `git diff --check`.
+- Latest `npm run verify:release` passed with 118 passed / 1 skipped unit tests after cold-cache Meta API gate coverage was added.
 - After the stream lifecycle hardening, `npm test` passed with 91 passed / 1 skipped unit tests. Stream lifecycle tests cover stop/start reuse, stop-time socket detachment, and stale socket close events.
-- The latest real verification completed in 77623ms, made the temporary Meta API route healthy through HTTP polling in 69427ms, and overlapped independent checks while Meta API booted.
-- The latest child startup reached TCP readiness at 69468ms with migration skipped from the cached template; health polling then reported `healthGapAfterListenMs=0` and `healthPollDelayMs=50`.
-- The probe leg started from the `tcp-listen` hint, checked the protected downstream-key list with `downstreamAttempts=1`, and finished successfully before the immediate import-test reused the same preflight cache.
-- Real AI Responses validation returned HTTP 200 through `https://ai2.hhhl.cc/v1/responses` with model `gpt-5.5` in 2333ms, `validationAttempts=1`, and reported a response id.
-- The latest bridge-managed Meta API probe reported `readinessWaitMs=69400`, `readinessElapsedMs=69468`, and `downstreamProbeMs=7227`, so the slow leg was sibling Meta API startup rather than AI validation.
-- The latest Meta API startup stages reported Fastify require at 26441ms, Fastify created at 47439ms, and downstream route import ending at 69018ms.
-- The latest bridge-managed scan read 5 real room messages in 936ms actual scan time, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1, and `overlappedProbeImport=true`; its 76811ms reported duration is the overlapped verification window.
-- `import-test` itself took 180ms internally with 0ms Meta API preflight from the shared cache, 0ms reused AI validation, 177ms import, and 3ms Codex auth update.
+- The latest real verification completed in 152164ms, made the temporary Meta API route healthy through HTTP polling in 136774ms, and overlapped independent checks while Meta API booted.
+- The latest child startup reached `ipc-listen` at 136152ms with migration skipped from the cached template; health polling then reported `listenHintLagMs=614`, `healthGapAfterListenMs=622`, and `healthPollDelayMs=50`.
+- The probe leg started non-Meta checks before Meta API readiness, then checked the protected downstream-key list with `downstreamAttempts=1`, `metapiGateWaitMs=136710`, and `downstreamProbeMs=13071`.
+- Real AI Responses validation returned HTTP 200 through `https://ai2.hhhl.cc/v1/responses` with model `gpt-5.5` in 4140ms, `validationAttempts=1`, and reported a response id.
+- The latest bridge-managed Meta API probe reported `readinessElapsedMs=136152`, so the slow leg was sibling Meta API startup rather than AI validation.
+- The latest Meta API startup stages reported Fastify require at 51398ms, Fastify created at 109590ms, and downstream route import ending at 136140ms.
+- The latest bridge-managed scan read 5 real room messages in 732ms actual scan time, all unmatched, queue dropped=0, Meta API preflight checks=1, cache hits=1, and `overlappedProbeImport=true`; its 149994ms reported duration is the overlapped verification window.
+- `import-test` itself took 209ms internally with 0ms Meta API preflight from the shared cache, 0ms reused AI validation, 206ms import, and 2ms Codex auth update.
 
 ## Known Operational Notes
 
@@ -34,6 +34,7 @@
 - Bridge-managed real verification now reports parent-side listen hint receipt and lag timings when the hint source can measure child-side timing, so child process startup delay is separated from child-internal route startup.
 - Bridge-managed real verification now starts the temporary child timing before Fastify is required, so child-side startup reports include Fastify require/create time instead of misclassifying it as parent-side listen hint lag.
 - Bridge-managed real verification now asks the OS for a temporary loopback port instead of retrying a fixed range, polls health every 50ms after a listen hint, and reports the scan's actual completion time separately from the overlapped verification window.
+- Bridge-managed real verification now uses one child-spawn timing baseline for health and listen hints, and cold-cache in-process checks can start non-Meta work early while Meta API downstream checks wait for the safe template-copy point with `metapiGateWaitMs` attribution.
 - Bridge-managed real verification now starts the real room scan in parallel with probe/import checks in both in-process and subprocess modes; in-process mode still keeps the shared Meta API preflight and key dedupe state.
 - Bridge-managed real verification writes per-run temporary files under ignored `.tmp/real-verify-runs/`, reducing dependence on system TEMP free space while keeping real imported key data in a temporary data directory that is removed after the run.
 - Validation reports now include a bridge-generated client request id, provider request id when returned, response id when returned, and validation duration for real AI troubleshooting without printing full keys.
