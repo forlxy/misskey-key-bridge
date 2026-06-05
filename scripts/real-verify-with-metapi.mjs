@@ -12,11 +12,13 @@ import { scanConfiguredRooms } from '../src/misskeyChatHistory.js';
 import { createMetapiPreflight } from '../src/metapiPreflight.js';
 import { handleMisskeyEvent } from '../src/pipeline.js';
 import { probeCodexAuth, probeMisskey, probeValidation } from '../src/realProbe.js';
+import { assertHttpsOrLoopbackUrl } from '../src/safeUrl.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const HEALTH_BEFORE_LISTEN_MAX_POLL_MS = 1000;
 const HEALTH_AFTER_LISTEN_POLL_MS = 50;
 const TCP_LISTEN_POLL_MS = 100;
+const REAL_VERIFY_METAPI_IMPORT_TIMEOUT_MS = 60000;
 
 function parseArgs(argv) {
   const options = {
@@ -450,6 +452,61 @@ export async function runRealProbeWithGatedMetapi(config, metapiPreflight, metap
   };
 }
 
+async function probeMetapiReadinessForImport(config, readyPromise) {
+  const ready = await readyPromise;
+  const metapi = config.metapi || {};
+  const baseUrl = assertHttpsOrLoopbackUrl(metapi.baseUrl, 'metapi.baseUrl');
+  return {
+    name: 'metapi',
+    ok: true,
+    baseUrl: String(baseUrl),
+    readinessReused: true,
+    readinessSource: ready.readySource,
+    healthVerified: Boolean(ready.healthVerified),
+    ...(ready.healthVerified ? { healthStatus: 200 } : {}),
+    ...(ready.attempts ? { healthAttempts: ready.attempts } : {}),
+    ...(ready.listenHintElapsedMs ? { readinessElapsedMs: ready.listenHintElapsedMs } : {}),
+    protectedReadSkipped: true,
+    protectedWritePending: true,
+    protectedWritePath: '/api/downstream-keys/import',
+  };
+}
+
+export function recoverProbeMetapiFromImportTest(probeReport, importReport) {
+  if (!probeReport?.checks) return probeReport;
+  let changed = false;
+  const imported = importReport?.imported;
+  const protectedWriteVerified = Boolean(imported) && imported.success !== false;
+  const checks = probeReport.checks.map((check) => {
+    if (check.name !== 'metapi' || !check.protectedWritePending) return check;
+    changed = true;
+    if (!protectedWriteVerified) {
+      return {
+        ...check,
+        ok: false,
+        protectedWritePending: false,
+        protectedWriteVerified: false,
+        message: `import-test did not verify protected Meta API write: ${importReport?.message || importReport?.status || 'unknown failure'}`,
+      };
+    }
+    return {
+      ...check,
+      ok: true,
+      protectedWritePending: false,
+      protectedWriteVerified: true,
+      importAction: imported.action,
+      importId: imported.id,
+      importMs: importReport.timings?.importMs,
+    };
+  });
+  if (!changed) return probeReport;
+  return {
+    ...probeReport,
+    ok: checks.every((check) => check.ok),
+    checks,
+  };
+}
+
 async function withTemporaryEnv(env, action) {
   const previousEnv = {};
   for (const key of Object.keys(env)) {
@@ -533,6 +590,7 @@ function withRealVerifyProbeDefaults(config) {
     },
     metapi: {
       ...metapi,
+      timeoutMs: Math.max(Number(metapi.timeoutMs || 0), REAL_VERIFY_METAPI_IMPORT_TIMEOUT_MS),
       probeTimeoutMs: metapi.probeTimeoutMs ?? Math.min(Math.max(1, Number(metapi.timeoutMs || 3000)), 3000),
       probeRetries: metapi.probeRetries ?? 12,
       probeRetryMs: metapi.probeRetryMs ?? 1000,
@@ -579,17 +637,30 @@ async function runInProcessChecks(options, env, config, readyPromise = null, met
       };
     })());
     const probeStartedAt = Date.now();
+    const probeMetapi = readyPromise
+      ? () => probeMetapiReadinessForImport(checkConfig, metapiReadyPromise || readyPromise)
+      : metapiPreflight;
     const probeReport = readyPromise
-      ? await runRealProbeWithGatedMetapi(checkConfig, metapiPreflight, metapiReadyPromise || readyPromise)
+      ? await runRealProbeWithGatedMetapi(checkConfig, probeMetapi, metapiReadyPromise || readyPromise)
       : await runRealProbeWithGatedMetapi(checkConfig, metapiPreflight, Promise.resolve());
     const validationFromProbe = cachedProbeValidation(probeReport, resolveValidationKey(checkConfig));
     if (metapiReadyPromise) await metapiReadyPromise;
     const importStartedAt = Date.now();
-    const importReport = await importConfiguredTestKey(checkConfig, {
+    const importConfig = {
+      ...checkConfig,
+      metapi: {
+        ...checkConfig.metapi,
+        preflightBeforeImport: false,
+      },
+    };
+    const importReport = await importConfiguredTestKey(importConfig, {
       probeMetapi: metapiPreflight,
       ...(validationFromProbe ? { validateKey: async () => validationFromProbe } : {}),
     });
-    const finalProbeReport = recoverProbeValidationFromImportTest(probeReport, importReport);
+    const finalProbeReport = recoverProbeMetapiFromImportTest(
+      recoverProbeValidationFromImportTest(probeReport, importReport),
+      importReport,
+    );
     const scanSettled = await scanPromise;
     if (scanSettled.error) throw scanSettled.error;
     const { results, actualDurationMs } = scanSettled.value;

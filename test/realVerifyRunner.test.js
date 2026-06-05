@@ -7,6 +7,7 @@ import test from 'node:test';
 import { makeTempDir } from '../test-support/tempDir.js';
 import {
   createMetapiListenHint,
+  recoverProbeMetapiFromImportTest,
   recoverProbeValidationFromImportTest,
   runRealProbeWithGatedMetapi,
   scanReportPassed,
@@ -177,6 +178,70 @@ test('real verification can recover probe validation from import-test validation
   assert.equal(validation.clientRequestId, 'client-1');
   assert.equal(validation.responseId, 'resp-1');
   assert.equal(validation.validationDurationMs, 1234);
+});
+
+test('real verification recovers pending Meta API probe from protected import write', () => {
+  const report = recoverProbeMetapiFromImportTest({
+    ok: false,
+    checks: [
+      { name: 'misskey', ok: true },
+      { name: 'validation', ok: true },
+      {
+        name: 'metapi',
+        ok: true,
+        protectedWritePending: true,
+        protectedWritePath: '/api/downstream-keys/import',
+      },
+      { name: 'codexAuth', ok: true },
+    ],
+  }, {
+    ok: false,
+    status: 'codex_auth_failed',
+    imported: {
+      success: true,
+      action: 'updated',
+      id: 'key-1',
+    },
+    timings: {
+      importMs: 42,
+    },
+  });
+
+  assert.equal(report.ok, true);
+  const metapi = report.checks.find((check) => check.name === 'metapi');
+  assert.equal(metapi.protectedWritePending, false);
+  assert.equal(metapi.protectedWriteVerified, true);
+  assert.equal(metapi.importAction, 'updated');
+  assert.equal(metapi.importId, 'key-1');
+  assert.equal(metapi.importMs, 42);
+});
+
+test('real verification fails pending Meta API probe when import write is not proven', () => {
+  const report = recoverProbeMetapiFromImportTest({
+    ok: false,
+    checks: [
+      { name: 'misskey', ok: true },
+      { name: 'validation', ok: true },
+      {
+        name: 'metapi',
+        ok: true,
+        protectedWritePending: true,
+        protectedWritePath: '/api/downstream-keys/import',
+      },
+      { name: 'codexAuth', ok: true },
+    ],
+  }, {
+    ok: false,
+    status: 'import_failed',
+    message: 'connect ECONNREFUSED 127.0.0.1:4000',
+  });
+
+  assert.equal(report.ok, false);
+  const metapi = report.checks.find((check) => check.name === 'metapi');
+  assert.equal(metapi.ok, false);
+  assert.equal(metapi.protectedWritePending, false);
+  assert.equal(metapi.protectedWriteVerified, false);
+  assert.match(metapi.message, /import-test did not verify protected Meta API write/);
 });
 
 test('real probe can start non-Meta checks before the Meta API gate opens', async () => {
