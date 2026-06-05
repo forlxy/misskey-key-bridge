@@ -2,14 +2,19 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 
 function execNode(args, options = {}) {
   return new Promise((resolve) => {
+    const cwd = options.cwd || process.cwd();
     execFile(process.execPath, args, {
-      cwd: options.cwd || process.cwd(),
-      env: { ...process.env, OPENAI_API_KEY: '' },
+      cwd,
+      env: {
+        ...process.env,
+        OPENAI_API_KEY: '',
+        ...(cwd === process.cwd() ? {} : { GIT_CEILING_DIRECTORIES: dirname(cwd) }),
+      },
     }, (error, stdout, stderr) => {
       resolve({
         code: error?.code ?? 0,
@@ -22,9 +27,13 @@ function execNode(args, options = {}) {
 
 function execGit(args, options = {}) {
   return new Promise((resolve) => {
+    const cwd = options.cwd || process.cwd();
     execFile('git', args, {
-      cwd: options.cwd || process.cwd(),
-      env: process.env,
+      cwd,
+      env: {
+        ...process.env,
+        ...(cwd === process.cwd() ? {} : { GIT_CEILING_DIRECTORIES: dirname(cwd) }),
+      },
     }, (error, stdout, stderr) => {
       resolve({
         code: error?.code ?? 0,
@@ -281,6 +290,45 @@ test('publish check rejects missing push remote with setup hint', async () => {
     assert.equal(result.code, 1);
     assert.match(result.stderr, /no git push remote is configured/);
     assert.match(result.stderr, /git remote add origin <url>/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('publish check accepts matching version tag when other tags also point at HEAD', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bridge-publish-check-'));
+  await mkdir(join(dir, 'docs'), { recursive: true });
+  await writeFile(join(dir, 'package.json'), JSON.stringify({
+    name: 'misskey-key-bridge',
+    version: '0.3.0',
+  }), 'utf8');
+  await writeFile(join(dir, 'package-lock.json'), JSON.stringify({
+    name: 'misskey-key-bridge',
+    version: '0.3.0',
+    lockfileVersion: 3,
+    packages: {
+      '': {
+        name: 'misskey-key-bridge',
+        version: '0.3.0',
+      },
+    },
+  }), 'utf8');
+  await writeFile(join(dir, 'docs', 'release-0.3.0.md'), '# Release 0.3.0\n', 'utf8');
+
+  try {
+    assert.equal((await execGit(['init'], { cwd: dir })).code, 0);
+    assert.equal((await execGit(['config', 'user.email', 'test@example.local'], { cwd: dir })).code, 0);
+    assert.equal((await execGit(['config', 'user.name', 'Test User'], { cwd: dir })).code, 0);
+    assert.equal((await execGit(['add', '.'], { cwd: dir })).code, 0);
+    assert.equal((await execGit(['commit', '-m', 'release fixture'], { cwd: dir })).code, 0);
+    assert.equal((await execGit(['tag', 'v0.3.0'], { cwd: dir })).code, 0);
+    assert.equal((await execGit(['tag', '-a', 'v9.9.9', '-m', 'other tag'], { cwd: dir })).code, 0);
+
+    const result = await execNode([join(process.cwd(), 'scripts/publish-check.mjs')], { cwd: dir });
+
+    assert.equal(result.code, 1);
+    assert.equal(result.stderr.includes('HEAD is not tagged as v0.3.0'), false);
+    assert.match(result.stderr, /no git push remote is configured/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

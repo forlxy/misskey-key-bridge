@@ -102,8 +102,10 @@ async function main() {
     failures.push('git worktree is not clean');
   }
 
-  const describe = await runGit(['describe', '--tags', '--exact-match', 'HEAD']);
-  if (describe.code !== 0 || describe.stdout !== expectedTag) {
+  const matchingTag = await runGit(['tag', '--points-at', 'HEAD', '--list', expectedTag]);
+  if (matchingTag.code !== 0) {
+    failures.push(`git tag lookup failed${matchingTag.stderr ? `: ${matchingTag.stderr}` : ''}`);
+  } else if (matchingTag.stdout.split(/\r?\n/g).filter(Boolean).includes(expectedTag) === false) {
     failures.push(`HEAD is not tagged as ${expectedTag}`);
   }
 

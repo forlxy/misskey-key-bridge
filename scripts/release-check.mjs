@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { mkdir, rm } from 'node:fs/promises';
+import { resolve } from 'node:path';
 
 function parseArgs(argv) {
   const options = {
@@ -88,12 +90,21 @@ async function main() {
     printHelp();
     return;
   }
+  const testTmpDir = resolve(process.cwd(), '.tmp', 'release-check');
 
   await runStep('release script syntax', process.execPath, ['--check', 'scripts/release-check.mjs']);
   await runStep('real verification script syntax', process.execPath, ['--check', 'scripts/real-verify-with-metapi.mjs']);
   await runStep('publish script syntax', process.execPath, ['--check', 'scripts/publish-check.mjs']);
+  await rm(testTmpDir, { recursive: true, force: true });
+  await mkdir(testTmpDir, { recursive: true });
   await runStep('unit tests', process.execPath, ['--test'], {
-    env: { ...process.env, OPENAI_API_KEY: '' },
+    env: {
+      ...process.env,
+      OPENAI_API_KEY: '',
+      TEMP: testTmpDir,
+      TMP: testTmpDir,
+      TMPDIR: testTmpDir,
+    },
   });
 
   if (options.real) {
