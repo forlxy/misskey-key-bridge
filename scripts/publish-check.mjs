@@ -108,11 +108,16 @@ async function main() {
   }
 
   const remotes = await runGit(['remote', '-v']);
-  const pushRemotes = remotes.stdout
-    .split(/\r?\n/g)
-    .filter((line) => /\(push\)$/.test(line));
-  if (pushRemotes.length === 0) {
-    failures.push('no git push remote is configured; add a private remote with `git remote add origin <url>`');
+  let pushRemotes = [];
+  if (remotes.code !== 0) {
+    failures.push(`git remote failed${remotes.stderr ? `: ${remotes.stderr}` : ''}`);
+  } else {
+    pushRemotes = remotes.stdout
+      .split(/\r?\n/g)
+      .filter((line) => /\(push\)$/.test(line));
+    if (pushRemotes.length === 0) {
+      failures.push('no git push remote is configured; add a private remote with `git remote add origin <url>`');
+    }
   }
 
   if (failures.length > 0) {

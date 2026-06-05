@@ -10,7 +10,7 @@
 ## Verification
 
 - Latest `npm run verify:release:real -- config.local.json 300000 5` passed the release gate: release, real verification, publish script syntax, 110 passed / 1 skipped unit tests, bridge-managed real verification, and `git diff --check`.
-- Latest `npm test` passed with 110 passed / 1 skipped unit tests after validation retry coverage was added.
+- Latest `npm run verify:release` passed with 113 passed / 1 skipped unit tests after publish remote failure attribution coverage was added.
 - After the stream lifecycle hardening, `npm test` passed with 91 passed / 1 skipped unit tests. Stream lifecycle tests cover stop/start reuse, stop-time socket detachment, and stale socket close events.
 - The latest real verification completed in 147381ms, made the temporary Meta API route healthy through HTTP polling in 136386ms, and overlapped independent checks while Meta API booted.
 - The latest child startup `listen:end` was 84366ms with migration skipped from the cached template; the parent received that `stdout-listen` hint at 136416ms, with `listenHintLagMs=52050`, `healthGapAfterListenMs=52020`, and `healthPollDelayMs=100`.
@@ -41,5 +41,6 @@
 - `npm run verify:publish` checks that `docs/release-0.3.0.md` exists and names `Release 0.3.0` before push, so a version tag is not published with missing or stale release notes.
 - `npm run verify:publish` checks that the current Node runtime satisfies `package.json` engines before push, so publication cannot accidentally run under an unsupported Node major version.
 - `npm run verify:publish` reports a failed `git status` command explicitly, so publication is blocked when repository state cannot be inspected.
+- `npm run verify:publish` reports a failed `git remote -v` command explicitly, so a broken git checkout is not mistaken for a checkout that only needs a remote URL.
 - `npm run verify:publish` requires a push remote, not just a local tag and clean tree; without one it reports the `git remote add origin <url>` setup action.
 - `npm run verify:release` checks whitespace in both unstaged and staged diffs, so staged release fixes cannot bypass `git diff --check`.
