@@ -46,11 +46,16 @@ test('Meta API listen hint can come from readiness file before stdout', async ()
   child.signalCode = null;
 
   try {
-    const hint = createMetapiListenHint(child, { filePath });
+    const hint = createMetapiListenHint(child, { filePath, parentStartedAt: 50, now: () => 100 });
     await writeFile(filePath, JSON.stringify({ readySource: 'file-listen', elapsedMs: 42 }), 'utf8');
     const result = await hint.promise;
 
-    assert.deepEqual(result, { readySource: 'file-listen', elapsedMs: 42 });
+    assert.deepEqual(result, {
+      readySource: 'file-listen',
+      elapsedMs: 42,
+      receivedMs: 50,
+      lagMs: 8,
+    });
     hint.stop();
   } finally {
     await rm(dir, { recursive: true, force: true });

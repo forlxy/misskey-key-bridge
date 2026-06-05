@@ -72,6 +72,8 @@ export function createMetapiListenHint(child, options = {}) {
   let settled = false;
   let stopped = false;
   let resolveHint;
+  const now = options.now || Date.now;
+  const parentStartedAt = options.parentStartedAt || now();
   const promise = new Promise((resolve) => {
     resolveHint = resolve;
   });
@@ -83,7 +85,12 @@ export function createMetapiListenHint(child, options = {}) {
     if (settled) return;
     settled = true;
     cleanup();
-    resolveHint(hint);
+    const receivedMs = Math.max(0, now() - parentStartedAt);
+    resolveHint({
+      ...hint,
+      receivedMs,
+      lagMs: Math.max(0, receivedMs - Number(hint.elapsedMs || 0)),
+    });
   };
   function onData(chunk) {
     buffer += String(chunk);
@@ -149,6 +156,8 @@ export async function waitForMetapi(baseUrl, child, timeoutMs, listenHintPromise
             readySource: listenHint ? 'health-after-listen' : 'health',
             ...(listenHint ? { listenHintElapsedMs: listenHint.elapsedMs } : {}),
             ...(listenHint?.readySource ? { listenHintSource: listenHint.readySource } : {}),
+            ...(listenHint?.receivedMs !== undefined ? { listenHintReceivedMs: listenHint.receivedMs } : {}),
+            ...(listenHint?.lagMs !== undefined ? { listenHintLagMs: listenHint.lagMs } : {}),
             ...(listenHint ? { healthGapAfterListenMs: Math.max(0, readyMs - listenHint.elapsedMs) } : {}),
             healthPollDelayMs: listenHint ? HEALTH_AFTER_LISTEN_POLL_MS : undefined,
           };
@@ -186,11 +195,16 @@ async function waitForRouteStart(child, healthPromise, listenHintPromise) {
         attempts: health.attempts,
         ...(health.listenHintElapsedMs ? { listenHintElapsedMs: health.listenHintElapsedMs } : {}),
         ...(health.listenHintSource ? { listenHintSource: health.listenHintSource } : {}),
+        ...(health.listenHintReceivedMs !== undefined ? { listenHintReceivedMs: health.listenHintReceivedMs } : {}),
+        ...(health.listenHintLagMs !== undefined ? { listenHintLagMs: health.listenHintLagMs } : {}),
       })),
       listenHintPromise.then((hint) => ({
         readySource: hint.readySource,
         healthVerified: false,
         listenHintElapsedMs: hint.elapsedMs,
+        listenHintSource: hint.readySource,
+        listenHintReceivedMs: hint.receivedMs,
+        listenHintLagMs: hint.lagMs,
       })),
       exitPromise,
     ]);
@@ -613,6 +627,7 @@ async function main() {
   }
 
   const minimalServerEntry = options.fullMetapi ? null : await writeMinimalMetapiServer(tempRoot, options.metapiRepo);
+  const metapiSpawnedAt = Date.now();
   const metapi = spawn(process.execPath, [options.fullMetapi ? serverEntry : minimalServerEntry], {
     cwd: options.metapiRepo,
     env: {
@@ -639,7 +654,7 @@ async function main() {
   });
   metapi.stdout.pipe(createWriteStream(stdoutPath, { flags: 'a' }));
   metapi.stderr.pipe(createWriteStream(stderrPath, { flags: 'a' }));
-  const listenHint = createMetapiListenHint(metapi, { filePath: listenHintPath });
+  const listenHint = createMetapiListenHint(metapi, { filePath: listenHintPath, parentStartedAt: metapiSpawnedAt });
 
   try {
     const healthPromise = waitForMetapi(baseUrl, metapi, options.timeoutMs, listenHint.promise).catch((error) => {
@@ -671,6 +686,8 @@ async function main() {
         readySource: health.readySource,
         ...(health.listenHintElapsedMs ? { listenHintElapsedMs: health.listenHintElapsedMs } : {}),
         ...(health.listenHintSource ? { listenHintSource: health.listenHintSource } : {}),
+        ...(health.listenHintReceivedMs !== undefined ? { listenHintReceivedMs: health.listenHintReceivedMs } : {}),
+        ...(health.listenHintLagMs !== undefined ? { listenHintLagMs: health.listenHintLagMs } : {}),
         ...(health.healthGapAfterListenMs !== undefined ? { healthGapAfterListenMs: health.healthGapAfterListenMs } : {}),
         ...(health.healthPollDelayMs !== undefined ? { healthPollDelayMs: health.healthPollDelayMs } : {}),
         checksOverlappedStartup: checksCanOverlapStartup,
