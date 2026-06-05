@@ -15,6 +15,8 @@ import { handleMisskeyEvent } from '../src/pipeline.js';
 import { runRealProbe } from '../src/realProbe.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const HEALTH_BEFORE_LISTEN_MAX_POLL_MS = 1000;
+const HEALTH_AFTER_LISTEN_POLL_MS = 100;
 
 function parseArgs(argv) {
   const options = {
@@ -94,8 +96,10 @@ function createMetapiListenHint(child) {
   return { promise, stop: cleanup };
 }
 
-async function waitForMetapi(baseUrl, child, timeoutMs, listenHintPromise) {
+export async function waitForMetapi(baseUrl, child, timeoutMs, listenHintPromise, deps = {}) {
   const startedAt = Date.now();
+  const fetchImpl = deps.fetch || globalThis.fetch;
+  const sleepImpl = deps.sleep || sleep;
   let attempts = 0;
   let listenHint = null;
   const hintPromise = listenHintPromise?.then((hint) => {
@@ -115,14 +119,17 @@ async function waitForMetapi(baseUrl, child, timeoutMs, listenHintPromise) {
       const timer = setTimeout(() => controller.abort(new Error(`Meta API health probe timed out after ${attemptTimeout}ms`)), attemptTimeout);
       timer.unref?.();
       try {
-        const response = await fetch(`${baseUrl}/api/desktop/health`, { signal: controller.signal });
+        const response = await fetchImpl(`${baseUrl}/api/desktop/health`, { signal: controller.signal });
         const body = await response.json().catch(() => null);
         if (response.status === 200 && body?.ok === true) {
+          const readyMs = Date.now() - startedAt;
           return {
             attempts,
-            readyMs: Date.now() - startedAt,
+            readyMs,
             readySource: listenHint ? 'health-after-listen' : 'health',
             ...(listenHint ? { listenHintElapsedMs: listenHint.elapsedMs } : {}),
+            ...(listenHint ? { healthGapAfterListenMs: Math.max(0, readyMs - listenHint.elapsedMs) } : {}),
+            healthPollDelayMs: listenHint ? HEALTH_AFTER_LISTEN_POLL_MS : undefined,
           };
         }
       } finally {
@@ -132,11 +139,11 @@ async function waitForMetapi(baseUrl, child, timeoutMs, listenHintPromise) {
       // Service is still booting.
     }
     if (!hadListenHint && listenHint) continue;
-    const delayMs = Math.min(1000, 100 + attempts * 100);
+    const delayMs = listenHint ? HEALTH_AFTER_LISTEN_POLL_MS : Math.min(HEALTH_BEFORE_LISTEN_MAX_POLL_MS, 100 + attempts * 100);
     if (!listenHint && hintPromise) {
-      await Promise.race([sleep(delayMs), hintPromise]);
+      await Promise.race([sleepImpl(delayMs), hintPromise]);
     } else {
-      await sleep(delayMs);
+      await sleepImpl(delayMs);
     }
   }
   throw new Error(`Meta API did not become healthy within ${timeoutMs}ms`);
@@ -620,6 +627,8 @@ async function main() {
         healthAttempts: health.attempts,
         readySource: health.readySource,
         ...(health.listenHintElapsedMs ? { listenHintElapsedMs: health.listenHintElapsedMs } : {}),
+        ...(health.healthGapAfterListenMs !== undefined ? { healthGapAfterListenMs: health.healthGapAfterListenMs } : {}),
+        ...(health.healthPollDelayMs !== undefined ? { healthPollDelayMs: health.healthPollDelayMs } : {}),
         checksOverlappedStartup: checksCanOverlapStartup,
         startupStages: parseStartupStages(metapiStdout),
         stdoutPath,
@@ -642,7 +651,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(`fatal: ${error?.message || String(error)}`);
-  process.exit(1);
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  main().catch((error) => {
+    console.error(`fatal: ${error?.message || String(error)}`);
+    process.exit(1);
+  });
+}
