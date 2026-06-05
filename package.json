@@ -1,6 +1,6 @@
 {
   "name": "misskey-key-bridge",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Monitor Misskey messages, save matched content, validate API keys, and import them into Meta API.",
