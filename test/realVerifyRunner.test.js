@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
+import { makeTempDir } from '../test-support/tempDir.js';
 import {
   createMetapiListenHint,
   recoverProbeValidationFromImportTest,
@@ -44,7 +44,7 @@ test('Meta API health polling tightens after listen hint', async () => {
 });
 
 test('Meta API listen hint can come from readiness file before stdout', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'bridge-real-verify-runner-'));
+  const dir = await makeTempDir('bridge-real-verify-runner-');
   const filePath = join(dir, 'listen.json');
   const child = new EventEmitter();
   child.stdout = new EventEmitter();

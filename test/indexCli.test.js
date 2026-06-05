@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import { makeTempDir } from '../test-support/tempDir.js';
 
 function execNode(args, options = {}) {
   return new Promise((resolve) => {
@@ -78,7 +78,7 @@ test('publish check help exits cleanly', async () => {
 });
 
 test('publish check rejects unsatisfied Node engine', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'bridge-publish-check-'));
+  const dir = await makeTempDir('bridge-publish-check-');
   await mkdir(join(dir, 'docs'), { recursive: true });
   await writeFile(join(dir, 'package.json'), JSON.stringify({
     name: 'misskey-key-bridge',
@@ -111,7 +111,7 @@ test('publish check rejects unsatisfied Node engine', async () => {
 });
 
 test('publish check rejects stale package lock version', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'bridge-publish-check-'));
+  const dir = await makeTempDir('bridge-publish-check-');
   await writeFile(join(dir, 'package.json'), JSON.stringify({
     name: 'misskey-key-bridge',
     version: '0.3.0',
@@ -139,7 +139,7 @@ test('publish check rejects stale package lock version', async () => {
 });
 
 test('publish check rejects missing release notes', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'bridge-publish-check-'));
+  const dir = await makeTempDir('bridge-publish-check-');
   await writeFile(join(dir, 'package.json'), JSON.stringify({
     name: 'misskey-key-bridge',
     version: '0.3.0',
@@ -167,7 +167,7 @@ test('publish check rejects missing release notes', async () => {
 });
 
 test('publish check reports when git status cannot run', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'bridge-publish-check-'));
+  const dir = await makeTempDir('bridge-publish-check-');
   await mkdir(join(dir, 'docs'), { recursive: true });
   await writeFile(join(dir, 'package.json'), JSON.stringify({
     name: 'misskey-key-bridge',
@@ -197,7 +197,7 @@ test('publish check reports when git status cannot run', async () => {
 });
 
 test('publish check reports when git remote cannot run', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'bridge-publish-check-'));
+  const dir = await makeTempDir('bridge-publish-check-');
   await mkdir(join(dir, 'docs'), { recursive: true });
   await writeFile(join(dir, 'package.json'), JSON.stringify({
     name: 'misskey-key-bridge',
@@ -228,7 +228,7 @@ test('publish check reports when git remote cannot run', async () => {
 });
 
 test('publish check rejects release notes for another version', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'bridge-publish-check-'));
+  const dir = await makeTempDir('bridge-publish-check-');
   await mkdir(join(dir, 'docs'), { recursive: true });
   await writeFile(join(dir, 'package.json'), JSON.stringify({
     name: 'misskey-key-bridge',
@@ -258,7 +258,7 @@ test('publish check rejects release notes for another version', async () => {
 });
 
 test('publish check rejects missing push remote with setup hint', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'bridge-publish-check-'));
+  const dir = await makeTempDir('bridge-publish-check-');
   await mkdir(join(dir, 'docs'), { recursive: true });
   await writeFile(join(dir, 'package.json'), JSON.stringify({
     name: 'misskey-key-bridge',
@@ -296,7 +296,7 @@ test('publish check rejects missing push remote with setup hint', async () => {
 });
 
 test('publish check accepts matching version tag when other tags also point at HEAD', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'bridge-publish-check-'));
+  const dir = await makeTempDir('bridge-publish-check-');
   await mkdir(join(dir, 'docs'), { recursive: true });
   await writeFile(join(dir, 'package.json'), JSON.stringify({
     name: 'misskey-key-bridge',
@@ -335,7 +335,7 @@ test('publish check accepts matching version tag when other tags also point at H
 });
 
 test('index config failures print a concise fatal message', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'bridge-index-cli-'));
+  const dir = await makeTempDir('bridge-index-cli-');
   const configPath = join(dir, 'invalid.json');
   await writeFile(configPath, '{}', 'utf8');
 
@@ -351,7 +351,7 @@ test('index config failures print a concise fatal message', async () => {
 });
 
 test('index scan prints queue and Meta API preflight stats', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'bridge-index-scan-'));
+  const dir = await makeTempDir('bridge-index-scan-');
   const configPath = join(dir, 'scan.json');
   await writeFile(configPath, JSON.stringify({
     misskey: {

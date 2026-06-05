@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import net from 'node:net';
@@ -503,9 +502,11 @@ async function runInProcessChecks(options, env, config, readyPromise = null) {
 }
 
 async function runSubprocessChecks(options, env) {
-  const probe = await runNode(['src/index.js', '--probe', options.configPath], env);
+  const probePromise = runNode(['src/index.js', '--probe', options.configPath], env);
+  const scanPromise = runNode(['src/index.js', '--scan-once', options.configPath, String(options.scanLimit)], env);
+  const probe = await probePromise;
   const importTest = await runNode(['src/index.js', '--import-test-key', options.configPath], env);
-  const scan = await runNode(['src/index.js', '--scan-once', options.configPath, String(options.scanLimit)], env);
+  const scan = await scanPromise;
   const scanReport = parseLastJsonObject(scan.stdout);
   const scanPassed = scan.code === 0 && scanReportPassed(scanReport, options.scanLimit);
   return {
@@ -662,7 +663,9 @@ async function main() {
     METAPI_TOKEN: authToken,
   });
 
-  const tempRoot = await mkdtemp(resolve(tmpdir(), 'misskey-key-bridge-real-'));
+  const tempParent = resolve(repoRoot, '.tmp', 'real-verify-runs');
+  await mkdir(tempParent, { recursive: true });
+  const tempRoot = await mkdtemp(resolve(tempParent, 'misskey-key-bridge-real-'));
   const metapiDataDir = resolve(tempRoot, 'metapi-data');
   const metapiDbPath = resolve(metapiDataDir, 'hub.db');
   const cacheDir = resolve(repoRoot, '.real-verify');
@@ -742,6 +745,8 @@ async function main() {
         ...(health.healthGapAfterListenMs !== undefined ? { healthGapAfterListenMs: health.healthGapAfterListenMs } : {}),
         ...(health.healthPollDelayMs !== undefined ? { healthPollDelayMs: health.healthPollDelayMs } : {}),
         checksOverlappedStartup: checksCanOverlapStartup,
+        checksOverlappedScan: true,
+        tempRoot,
         startupStages: parseStartupStages(metapiStdout),
         stdoutPath,
         stderrPath,

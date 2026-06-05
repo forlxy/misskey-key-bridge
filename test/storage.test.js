@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { saveMatchedContent } from '../src/storage.js';
+import { makeTempDir } from '../test-support/tempDir.js';
 
 test('overwrites matched content', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'misskey-key-bridge-'));
+  const dir = await makeTempDir('misskey-key-bridge-');
   try {
     const path = join(dir, 'out.txt');
     await saveMatchedContent('first', { path, mode: 'overwrite' });
@@ -18,7 +18,7 @@ test('overwrites matched content', async () => {
 });
 
 test('appends one line per matched content', async () => {
-  const dir = await mkdtemp(join(tmpdir(), 'misskey-key-bridge-'));
+  const dir = await makeTempDir('misskey-key-bridge-');
   try {
     const path = join(dir, 'out.txt');
     await saveMatchedContent('first', { path, mode: 'append' });
@@ -35,7 +35,7 @@ test('tightens permissions on existing output file where supported', async (t) =
     return;
   }
 
-  const dir = await mkdtemp(join(tmpdir(), 'misskey-key-bridge-'));
+  const dir = await makeTempDir('misskey-key-bridge-');
   try {
     const path = join(dir, 'out.txt');
     await writeFile(path, 'old', 'utf8');
