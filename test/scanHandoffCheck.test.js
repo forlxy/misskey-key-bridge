@@ -173,6 +173,10 @@ test('scan handoff check reports when no allowed sender messages are present', a
     report.failure.nextAction,
     'have a sender matching configured sender rules post the public scan handoff probe; the current token user does not match sender rules',
   );
+  assert.equal(report.failure.actions.length, 3);
+  assert.match(report.failure.actions[0], /configured sender rules/);
+  assert.match(report.failure.actions[1], /allowed sender/);
+  assert.match(report.failure.actions[2], /verify:scan-handoff:wait/);
   assert.equal(report.senderRules.currentToken.checked, true);
   assert.equal(report.senderRules.currentToken.matches, false);
   assert.equal(

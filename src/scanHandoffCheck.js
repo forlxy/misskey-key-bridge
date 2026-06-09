@@ -231,6 +231,11 @@ function buildFailure(report) {
       code: 'no_allowed_sender_messages',
       message: 'no allowed sender messages were found in configured-room history; an allowed sender must post the public scan handoff probe',
       nextAction,
+      actions: [
+        'confirm which account matches the configured sender rules; the current token user may only be able to read history',
+        'post the public scan handoff probe from that allowed sender in a configured room with content that also satisfies current prefix/content regex rules',
+        'use npm run verify:scan-handoff:wait while waiting for recent Misskey history to include the allowed-sender probe',
+      ],
     };
   }
   if (totals.probeConfigured && Number(totals.probeSeenInConfiguredRooms || 0) < 1) {
