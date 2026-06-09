@@ -261,6 +261,77 @@ test('scan handoff check reads multiple room histories concurrently with timing'
   assert.equal(serialized.includes('msg-secret'), false);
 });
 
+test('scan handoff check overlaps identity, credential, and room history work', async () => {
+  const started = new Set();
+  let releaseGate;
+  let resolveAllStarted;
+  const gate = new Promise((resolve) => {
+    releaseGate = resolve;
+  });
+  const allStarted = new Promise((resolve) => {
+    resolveAllStarted = resolve;
+  });
+  const markStarted = (name) => {
+    started.add(name);
+    if (started.size === 3) resolveAllStarted();
+  };
+  const failTimer = setTimeout(() => {
+    resolveAllStarted(new Error(`only started: ${Array.from(started).join(',')}`));
+  }, 1000);
+  failTimer.unref?.();
+
+  const reportPromise = buildScanHandoffReport(baseConfig, {
+    limit: 100,
+    fetch: async (url) => {
+      if (String(url).endsWith('/api/i')) {
+        markStarted('identity');
+        await gate;
+        return new Response(JSON.stringify({ id: 'token-user', username: 'allowed' }), { status: 200 });
+      }
+      markStarted('room');
+      await gate;
+      return new Response(JSON.stringify([
+        {
+          id: 'msg-secret-1',
+          text: 'sk-brv-safe',
+          roomId: 'room-secret-id',
+          user: { id: 'user-secret-1', username: 'allowed' },
+        },
+      ]), { status: 200 });
+    },
+    env: {},
+    resolveValidationCredential: async () => {
+      markStarted('credential');
+      await gate;
+      return {
+        ok: true,
+        key: 'sk-other-safe',
+        validation: {
+          baseUrl: 'https://provider.example/v1',
+          endpoint: 'responses',
+        },
+      };
+    },
+  });
+
+  try {
+    const startResult = await allStarted;
+    if (startResult instanceof Error) throw startResult;
+  } finally {
+    clearTimeout(failTimer);
+    releaseGate();
+  }
+
+  const report = await reportPromise;
+
+  assert.equal(scanHandoffReportPassed(report), true);
+  assert.equal(typeof report.timings.validationCredentialMs, 'number');
+  assert.equal(typeof report.timings.senderRulesMs, 'number');
+  assert.equal(typeof report.timings.roomScanMs, 'number');
+  assert.equal(typeof report.durationMs, 'number');
+  assert.equal(JSON.stringify(report).includes('sk-brv-safe'), false);
+});
+
 test('scan handoff check reports a configured probe that cannot be extracted', async () => {
   const report = await buildScanHandoffReport({
     ...baseConfig,

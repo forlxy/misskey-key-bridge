@@ -290,13 +290,7 @@ export async function buildScanHandoffReport(config, options = {}) {
     ? config.verification.scanHandoffProbeKey.trim()
     : '';
   const probeMatchesExtractRegex = Boolean(probe && extractKey(probe, config.key?.extractRegex) === probe);
-  const validationKey = probe ? await resolveValidationKey(config, {
-    ...options,
-    env: options.env || process.env,
-  }) : '';
-  const probeEqualsValidationKey = Boolean(probe && validationKey && probe === validationKey);
   const rules = config.match || {};
-  const senderRules = await buildSenderRulesReport(config, rules, roomIds, options);
   const contentRegex = compileRegex(rules.contentRegex);
   const totals = createTotals(
     roomIds,
@@ -304,8 +298,27 @@ export async function buildScanHandoffReport(config, options = {}) {
     eventTypeAllowed,
     probe,
     probeMatchesExtractRegex,
-    probeEqualsValidationKey,
+    false,
   );
+  const validationKeyPromise = (async () => {
+    const validationStartedAt = Date.now();
+    const key = probe ? await resolveValidationKey(config, {
+      ...options,
+      env: options.env || process.env,
+    }) : '';
+    return {
+      key,
+      durationMs: Math.max(0, Date.now() - validationStartedAt),
+    };
+  })();
+  const senderRulesPromise = (async () => {
+    const senderStartedAt = Date.now();
+    return {
+      report: await buildSenderRulesReport(config, rules, roomIds, options),
+      durationMs: Math.max(0, Date.now() - senderStartedAt),
+    };
+  })();
+
   async function scanRoom(roomId, index) {
     const roomStartedAt = Date.now();
     const room = {
@@ -384,17 +397,35 @@ export async function buildScanHandoffReport(config, options = {}) {
     return room;
   }
 
-  const rooms = await mapWithConcurrency(
-    roomIds,
-    normalizeConcurrency(options.concurrency ?? config.misskey?.historyConcurrency, 4),
-    scanRoom,
-  );
+  const roomScanPromise = (async () => {
+    const roomsStartedAt = Date.now();
+    return {
+      rooms: await mapWithConcurrency(
+        roomIds,
+        normalizeConcurrency(options.concurrency ?? config.misskey?.historyConcurrency, 4),
+        scanRoom,
+      ),
+      durationMs: Math.max(0, Date.now() - roomsStartedAt),
+    };
+  })();
+
+  const [validation, senderRules, roomScan] = await Promise.all([
+    validationKeyPromise,
+    senderRulesPromise,
+    roomScanPromise,
+  ]);
+  totals.probeEqualsValidationKey = Boolean(probe && validation.key && probe === validation.key);
 
   return finalizeReport({
     ok: totals.scanErrors === 0,
-    senderRules,
+    senderRules: senderRules.report,
     totals,
-    rooms,
+    rooms: roomScan.rooms,
+    timings: {
+      validationCredentialMs: validation.durationMs,
+      senderRulesMs: senderRules.durationMs,
+      roomScanMs: roomScan.durationMs,
+    },
     durationMs: Math.max(0, Date.now() - startedAt),
   });
 }
