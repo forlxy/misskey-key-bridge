@@ -205,6 +205,18 @@ test('real verification main accepts Codex credential before Meta API build chec
   }
 });
 
+test('real verification rejects invalid pass count before startup', async () => {
+  await assert.rejects(
+    runRealVerifyMain({
+      argv: ['config.local.json', '10000', '1', '--passes', '0'],
+      getFreeLoopbackPort: async () => {
+        throw new Error('port should not be requested');
+      },
+    }),
+    /--passes must be at least 1/,
+  );
+});
+
 test('Meta API health polling tightens after listen hint', async () => {
   const child = new EventEmitter();
   child.exitCode = null;

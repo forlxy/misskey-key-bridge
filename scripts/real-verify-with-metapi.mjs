@@ -27,6 +27,7 @@ function parseArgs(argv) {
     metapiRepo: resolve(repoRoot, '..', 'metapi'),
     timeoutMs: 300000,
     scanLimit: 5,
+    passes: 1,
     fullMetapi: false,
     subprocessChecks: false,
   };
@@ -36,6 +37,7 @@ function parseArgs(argv) {
     if (arg === '--metapi-repo') options.metapiRepo = resolve(argv[++i] || '');
     else if (arg === '--timeout-ms') options.timeoutMs = Number(argv[++i] || options.timeoutMs);
     else if (arg === '--scan-limit') options.scanLimit = Number(argv[++i] || options.scanLimit);
+    else if (arg === '--passes') options.passes = Number(argv[++i] || options.passes);
     else if (arg === '--full-metapi') options.fullMetapi = true;
     else if (arg === '--subprocess-checks') options.subprocessChecks = true;
     else if (!arg.startsWith('--')) positional.push(arg);
@@ -49,6 +51,12 @@ function parseArgs(argv) {
   if (!Number.isFinite(options.scanLimit) || options.scanLimit < 1) {
     throw new Error('--scan-limit must be at least 1');
   }
+  if (!Number.isFinite(options.passes) || options.passes < 1) {
+    throw new Error('--passes must be at least 1');
+  }
+  options.timeoutMs = Math.trunc(options.timeoutMs);
+  options.scanLimit = Math.trunc(options.scanLimit);
+  options.passes = Math.trunc(options.passes);
   return options;
 }
 
@@ -1208,6 +1216,24 @@ export async function main(deps = {}) {
   const templateReady = createDeferred();
   templateReady.promise.catch(() => undefined);
 
+  async function collectPassReport(pass, checksSource) {
+    const passStartedAt = Date.now();
+    const checks = await checksSource;
+    if (checks.error) throw checks.error;
+    const checkResults = checks.value || checks;
+    const { probe, importTest, scan } = checkResults;
+    return {
+      pass,
+      ok: probe.code === 0 && importTest.code === 0 && scan.code === 0,
+      commands: {
+        probe: { exitCode: probe.code, durationMs: probe.durationMs, report: probe.report, stderr: probe.stderr },
+        importTest: { exitCode: importTest.code, durationMs: importTest.durationMs, report: importTest.report, stderr: importTest.stderr },
+        scan: { exitCode: scan.code, durationMs: scan.durationMs, report: scan.report, stderr: scan.stderr },
+      },
+      durationMs: Math.max(0, Date.now() - passStartedAt),
+    };
+  }
+
   try {
     const healthPromise = waitForMetapi(baseUrl, metapi, options.timeoutMs, firstListenHintPromise, { parentStartedAt: metapiSpawnedAt }).catch((error) => {
       throw new Error(`${error?.message || String(error)}; pid=${metapi.pid}; port=${port}; stdout=${stdoutPath}; stderr=${stderrPath}`);
@@ -1227,42 +1253,58 @@ export async function main(deps = {}) {
     if (!checksPromise && !options.subprocessChecks) {
       checksPromise = settlePromise(runInProcessChecks(options, checkEnv, checkConfig, null, Promise.resolve()));
     }
-    const checks = options.subprocessChecks ? await runSubprocessChecks(options, checkEnv) : await checksPromise;
-    if (checks.error) throw checks.error;
-    const checkResults = checks.value || checks;
-    const { probe, importTest, scan } = checkResults;
+    const passReports = [];
+    const firstChecks = options.subprocessChecks ? runSubprocessChecks(options, checkEnv) : checksPromise;
+    passReports.push(await collectPassReport(1, firstChecks));
+    for (let pass = 2; pass <= options.passes && passReports.every((item) => item.ok); pass += 1) {
+      const checksSource = options.subprocessChecks
+        ? runSubprocessChecks(options, checkEnv)
+        : settlePromise(runInProcessChecks(options, checkEnv, checkConfig, routeStartPromise, metapiReadyPromise));
+      passReports.push(await collectPassReport(pass, checksSource));
+    }
 
-    const report = {
-      ok: probe.code === 0 && importTest.code === 0 && scan.code === 0,
+    const metapiReport = {
+      mode: options.fullMetapi ? 'full' : 'minimal-downstream-key',
+      baseUrl,
+      healthReadyMs: health.readyMs,
+      healthAttempts: health.attempts,
+      readySource: health.readySource,
+      ...(health.listenHintElapsedMs ? { listenHintElapsedMs: health.listenHintElapsedMs } : {}),
+      ...(health.listenHintSource ? { listenHintSource: health.listenHintSource } : {}),
+      ...(health.listenHintReceivedMs !== undefined ? { listenHintReceivedMs: health.listenHintReceivedMs } : {}),
+      ...(health.listenHintLagMs !== undefined ? { listenHintLagMs: health.listenHintLagMs } : {}),
+      ...(health.healthGapAfterListenMs !== undefined ? { healthGapAfterListenMs: health.healthGapAfterListenMs } : {}),
+      ...(health.healthPollDelayMs !== undefined ? { healthPollDelayMs: health.healthPollDelayMs } : {}),
+      checksOverlappedStartup: checksCanOverlapStartup,
+      checksOverlappedScan: true,
+      templateCacheHit: templateExists,
+      metapiChecksWaitedForTemplate: !templateExists && !options.subprocessChecks,
+      tempRoot,
+      startupStages: parseStartupStages(metapiStdout),
+      stdoutPath,
+      stderrPath,
+    };
+    const commonReport = {
+      ok: passReports.length === options.passes && passReports.every((item) => item.ok),
       metapi: {
-        mode: options.fullMetapi ? 'full' : 'minimal-downstream-key',
-        baseUrl,
-        healthReadyMs: health.readyMs,
-        healthAttempts: health.attempts,
-        readySource: health.readySource,
-        ...(health.listenHintElapsedMs ? { listenHintElapsedMs: health.listenHintElapsedMs } : {}),
-        ...(health.listenHintSource ? { listenHintSource: health.listenHintSource } : {}),
-        ...(health.listenHintReceivedMs !== undefined ? { listenHintReceivedMs: health.listenHintReceivedMs } : {}),
-        ...(health.listenHintLagMs !== undefined ? { listenHintLagMs: health.listenHintLagMs } : {}),
-        ...(health.healthGapAfterListenMs !== undefined ? { healthGapAfterListenMs: health.healthGapAfterListenMs } : {}),
-        ...(health.healthPollDelayMs !== undefined ? { healthPollDelayMs: health.healthPollDelayMs } : {}),
-        checksOverlappedStartup: checksCanOverlapStartup,
-        checksOverlappedScan: true,
-        templateCacheHit: templateExists,
-        metapiChecksWaitedForTemplate: !templateExists && !options.subprocessChecks,
-        tempRoot,
-        startupStages: parseStartupStages(metapiStdout),
-        stdoutPath,
-        stderrPath,
+        ...metapiReport,
+        ...(options.passes > 1 ? {
+          passesRequested: options.passes,
+          passesCompleted: passReports.length,
+        } : {}),
       },
       checkMode: options.subprocessChecks ? 'subprocess' : 'in-process',
-      commands: {
-        probe: { exitCode: probe.code, durationMs: probe.durationMs, report: probe.report, stderr: probe.stderr },
-        importTest: { exitCode: importTest.code, durationMs: importTest.durationMs, report: importTest.report, stderr: importTest.stderr },
-        scan: { exitCode: scan.code, durationMs: scan.durationMs, report: scan.report, stderr: scan.stderr },
-      },
       durationMs: Math.max(0, Date.now() - startedAt),
     };
+    const report = options.passes === 1
+      ? {
+        ...commonReport,
+        commands: passReports[0].commands,
+      }
+      : {
+        ...commonReport,
+        passes: passReports,
+      };
     console.log(JSON.stringify(report, null, 2));
     process.exitCode = report.ok ? 0 : 1;
   } finally {

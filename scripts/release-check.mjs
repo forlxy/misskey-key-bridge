@@ -96,7 +96,7 @@ Checks:
   npm test
   git diff --check
   git diff --cached --check
-  optional real verification, three consecutive passes by default with --real, each with a scan-path import
+  optional real verification, three consecutive passes by default with --real, each with a scan-path import under one temporary Meta API child
   real mode runs a token-safe scan handoff input check after release checks and before real verification
   optional wait-for-handoff loop through npm run verify:scan-handoff:wait
   public scan handoff probe support through verification.scanHandoffProbeKey
@@ -134,14 +134,14 @@ async function main() {
       options.configPath,
       String(options.scanLimit),
     ]);
-    for (let pass = 1; pass <= options.realPasses; pass += 1) {
-      await runStep(`real verification ${pass}/${options.realPasses}`, process.execPath, [
-        'scripts/real-verify-with-metapi.mjs',
-        options.configPath,
-        String(options.timeoutMs),
-        String(options.scanLimit),
-      ]);
-    }
+    await runStep(`real verification ${options.realPasses} pass(es)`, process.execPath, [
+      'scripts/real-verify-with-metapi.mjs',
+      options.configPath,
+      String(options.timeoutMs),
+      String(options.scanLimit),
+      '--passes',
+      String(options.realPasses),
+    ]);
   }
 
   await runStep('diff whitespace check', 'git', ['diff', '--check']);

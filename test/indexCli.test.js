@@ -150,13 +150,13 @@ test('fixture passes', () => {});
 
     assert.equal(result.code, 0);
     assert.match(result.stdout, /release-check: scan handoff input check/);
-    assert.match(result.stdout, /release-check: real verification 1\/3/);
-    assert.match(result.stdout, /release-check: real verification 3\/3/);
+    assert.match(result.stdout, /release-check: real verification 3 pass\(es\)/);
+    assert.doesNotMatch(result.stdout, /release-check: real verification 1\/3/);
     assert.equal(handoffMarker.count, 1);
     assert.deepEqual(handoffMarker.argv, ['config.local.json', '1']);
     assert.equal(handoffMarker.openaiApiKey, null);
-    assert.equal(marker.count, 3);
-    assert.deepEqual(marker.argv, ['config.local.json', '10000', '1']);
+    assert.equal(marker.count, 1);
+    assert.deepEqual(marker.argv, ['config.local.json', '10000', '1', '--passes', '3']);
     assert.equal(marker.openaiApiKey, null);
     assert.doesNotMatch(result.stdout, /configured-release-secret/);
     assert.doesNotMatch(result.stderr, /configured-release-secret/);
@@ -208,7 +208,7 @@ test('fixture passes', () => {});
 
     assert.equal(result.code, 1);
     assert.match(result.stdout, /release-check: scan handoff input check/);
-    assert.doesNotMatch(result.stdout, /release-check: real verification 1\/3/);
+    assert.doesNotMatch(result.stdout, /release-check: real verification \d+ pass\(es\)/);
     assert.match(result.stderr, /scan handoff input is not ready/);
     assert.match(result.stderr, /fatal: scan handoff input check failed: exit=1 signal=none/);
     assert.deepEqual(handoffMarker.argv, ['config.local.json', '7']);
