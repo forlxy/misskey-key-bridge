@@ -43,6 +43,32 @@ function normalizeLimit(value, fallback = 100) {
   };
 }
 
+function normalizeConcurrency(value, fallback = 4) {
+  const parsed = Number(value ?? fallback);
+  if (!Number.isFinite(parsed)) return Math.max(1, Math.trunc(Number(fallback)));
+  return Math.max(1, Math.trunc(parsed));
+}
+
+async function mapWithConcurrency(items, concurrency, mapper) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+
+  async function worker() {
+    while (nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      results[index] = await mapper(items[index], index);
+    }
+  }
+
+  const workers = Array.from(
+    { length: Math.min(concurrency, items.length) },
+    () => worker(),
+  );
+  await Promise.all(workers);
+  return results;
+}
+
 function senderMatches(message, rules = {}) {
   return !hasSenderRules(rules)
     || matchesAnyRule(message.sender?.id, rules.senderIds)
@@ -221,6 +247,18 @@ function buildFailure(report) {
       nextAction: 'post the public scan handoff probe from an allowed sender with content that satisfies current rules',
     };
   }
+  if (!totals.probeConfigured) {
+    return {
+      code: 'no_probe_or_matched_key_like_message',
+      message: 'no public scan handoff probe is configured and no current-rule matched key-like message was found in configured-room history',
+      nextAction: 'configure verification.scanHandoffProbeKey with a non-secret marker, post it from an allowed sender in a configured room, then rerun the scan handoff check',
+      actions: [
+        'set verification.scanHandoffProbeKey to a non-secret public marker that matches key.extractRegex and differs from validation.testKey, OPENAI_API_KEY, and any Codex fallback credential',
+        'post a configured-room message from an allowed sender whose content satisfies match.prefix and match.contentRegex and contains that marker',
+        'use npm run verify:scan-handoff:wait while waiting for recent Misskey history to include the marker',
+      ],
+    };
+  }
   return {
     code: 'no_matched_key_like_message',
     message: 'no current-rule matched key-like message was found in configured-room history',
@@ -241,6 +279,7 @@ function finalizeReport(report) {
 }
 
 export async function buildScanHandoffReport(config, options = {}) {
+  const startedAt = Date.now();
   const roomIds = list(config.match?.roomIds);
   const limitInfo = normalizeLimit(options.limit, 100);
   const limit = limitInfo.effective;
@@ -267,9 +306,8 @@ export async function buildScanHandoffReport(config, options = {}) {
     probeMatchesExtractRegex,
     probeEqualsValidationKey,
   );
-  const rooms = [];
-
-  for (const [index, roomId] of roomIds.entries()) {
+  async function scanRoom(roomId, index) {
+    const roomStartedAt = Date.now();
     const room = {
       roomIndex: index + 1,
       fetched: 0,
@@ -342,14 +380,22 @@ export async function buildScanHandoffReport(config, options = {}) {
       totals.scanErrors += 1;
     }
 
-    rooms.push(room);
+    room.durationMs = Math.max(0, Date.now() - roomStartedAt);
+    return room;
   }
+
+  const rooms = await mapWithConcurrency(
+    roomIds,
+    normalizeConcurrency(options.concurrency ?? config.misskey?.historyConcurrency, 4),
+    scanRoom,
+  );
 
   return finalizeReport({
     ok: totals.scanErrors === 0,
     senderRules,
     totals,
     rooms,
+    durationMs: Math.max(0, Date.now() - startedAt),
   });
 }
 

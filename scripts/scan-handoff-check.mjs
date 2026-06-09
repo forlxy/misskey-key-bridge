@@ -99,6 +99,11 @@ async function waitForReadyReport(config, options, tlsVerificationDisabledEnvRem
     timeoutMs: options.waitTimeoutMs,
     pollIntervalMs: options.pollIntervalMs,
     timedOut: !scanHandoffReportPassed(report),
+    elapsedMs: Math.max(0, Date.now() - startedAt),
+    finalReadyForStrictScan: scanHandoffReportPassed(report),
+    lastFailureCode: report.failure?.code || null,
+    lastFailureMessage: report.failure?.message || null,
+    lastNextAction: report.failure?.nextAction || null,
   };
   return report;
 }
@@ -121,6 +126,9 @@ async function main() {
     console.error(`scan-handoff-check: ${scanHandoffFailureMessage(report)}`);
     if (report.failure?.nextAction) {
       console.error(`scan-handoff-check: next action: ${report.failure.nextAction}`);
+    }
+    for (const action of report.failure?.actions || []) {
+      console.error(`scan-handoff-check: action: ${action}`);
     }
     process.exitCode = 1;
   }

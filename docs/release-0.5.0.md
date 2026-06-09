@@ -20,13 +20,14 @@ These are historical 0.5.0 release-preparation results. They describe the run th
 
 Current checkout evidence after the stricter scan handoff gate:
 
-- Current `npm run verify:release` passed with script syntax checks, 161 passed / 1 skipped unit tests, and clean staged and unstaged whitespace checks.
+- Current `npm run verify:release` passed with script syntax checks, 163 passed / 1 skipped unit tests, and clean staged and unstaged whitespace checks.
 - Current token-safe `npm run verify:scan-handoff -- config.local.json 100` reached real Misskey history and fetched 100 configured-room messages with no scan errors, but failed readiness because no allowed-sender handoff probe was observed.
 - Current `npm run verify:real -- config.local.json 300000 5` reached real Misskey, real Responses validation through `https://gancaopu.com/v1/responses`, real bridge-managed Meta API import, and Codex auth update, but failed the strict scan handoff requirement because the 5 scanned messages were all unmatched and the configured probe was not observed.
 - Current real verification startup improved after splitting temporary Meta API health readiness from route readiness: health passed in 591ms, route import completed at 20784ms, the Meta API import took 7238ms, and the full run ended in 32165ms. Import and scan still wait for route-ready before writing to the real downstream-key route.
 - Current release-real performance was tightened further by adding `real-verify-with-metapi.mjs --passes N`; `verify:release:real` now satisfies the default three-pass requirement inside one runner process and one temporary Meta API child instead of paying sibling route startup three times. Unit coverage verifies that release-check passes `--passes 3` and that invalid pass counts fail before startup. Current `node scripts/real-verify-with-metapi.mjs config.local.json 300000 5 --passes 3` reached real Misskey, real Responses validation, temporary Meta API import, and Codex auth, then stopped after pass 1 because the configured scan handoff probe was still not observed; the report showed `passesRequested=3`, `passesCompleted=1`, health readiness 314ms, route import 30667ms, and total duration 42610ms.
 - Latest `npm run verify:publish` failed only because `HEAD` is not tagged as `v0.5.0`. No tag or push was performed while strict real release evidence remains blocked.
 - Latest token-safe `npm run verify:scan-handoff -- config.local.json 100` again fetched 100 configured-room messages with zero scan errors, found 4 allowed-sender messages, found zero content/key-like matches under current rules, and failed with `probe_not_observed`.
+- Scan handoff diagnostics now read multiple configured rooms with bounded concurrency and include total/per-room timing plus the final wait-mode failure code and next action. Latest real output still failed on the external handoff input, but showed the check itself completing with total duration 2552ms and room-history duration 530ms.
 
 ## Known Operational Notes
 

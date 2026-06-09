@@ -205,6 +205,62 @@ test('scan handoff check reports capped history limits', async () => {
   assert.equal(scanHandoffReportPassed(report), false);
 });
 
+test('scan handoff check reads multiple room histories concurrently with timing', async () => {
+  const pending = new Map();
+  let activeRoomFetches = 0;
+  let maxActiveRoomFetches = 0;
+
+  const report = await buildScanHandoffReport({
+    ...baseConfig,
+    misskey: {
+      ...baseConfig.misskey,
+      historyConcurrency: 2,
+    },
+    match: {
+      ...baseConfig.match,
+      roomIds: ['room-secret-1', 'room-secret-2'],
+    },
+  }, {
+    limit: 100,
+    fetch: async (url, options) => {
+      if (String(url).endsWith('/api/i')) {
+        return new Response(JSON.stringify({ id: 'token-user', username: 'allowed' }), { status: 200 });
+      }
+
+      const body = JSON.parse(options.body);
+      activeRoomFetches += 1;
+      maxActiveRoomFetches = Math.max(maxActiveRoomFetches, activeRoomFetches);
+      await new Promise((resolve) => {
+        pending.set(body.roomId, resolve);
+        if (pending.size === 2) {
+          for (const release of pending.values()) release();
+        }
+      });
+      activeRoomFetches -= 1;
+      return new Response(JSON.stringify([
+        {
+          id: `msg-secret-${body.roomId}`,
+          text: 'hello',
+          roomId: body.roomId,
+          user: { id: 'user-secret-1', username: 'allowed' },
+        },
+      ]), { status: 200 });
+    },
+    env: {},
+  });
+
+  assert.equal(maxActiveRoomFetches, 2);
+  assert.equal(report.totals.roomsChecked, 2);
+  assert.equal(report.totals.fetched, 2);
+  assert.equal(report.rooms.length, 2);
+  assert.equal(report.rooms.every((room) => typeof room.durationMs === 'number'), true);
+  assert.equal(typeof report.durationMs, 'number');
+
+  const serialized = JSON.stringify(report);
+  assert.equal(serialized.includes('room-secret'), false);
+  assert.equal(serialized.includes('msg-secret'), false);
+});
+
 test('scan handoff check reports a configured probe that cannot be extracted', async () => {
   const report = await buildScanHandoffReport({
     ...baseConfig,
@@ -361,6 +417,41 @@ test('scan handoff check supports non-probe key-like input mode', async () => {
   assert.equal(scanHandoffReportPassed(report), true);
 });
 
+test('scan handoff check gives token-safe public-probe guidance when no probe is configured', async () => {
+  const report = await buildScanHandoffReport({
+    ...baseConfig,
+    verification: {},
+  }, {
+    limit: 100,
+    fetch: async () => new Response(JSON.stringify([
+      {
+        id: 'msg-secret-1',
+        text: 'hello',
+        roomId: 'room-secret-id',
+        user: { id: 'user-secret-1', username: 'allowed' },
+      },
+    ]), { status: 200 }),
+    env: {},
+  });
+
+  assert.equal(report.ok, true);
+  assert.equal(scanHandoffReportPassed(report), false);
+  assert.equal(report.totals.probeConfigured, false);
+  assert.equal(report.totals.matchedKeyLikeMessages, 0);
+  assert.equal(report.failure.code, 'no_probe_or_matched_key_like_message');
+  assert.match(report.failure.nextAction, /verification\.scanHandoffProbeKey/);
+  assert.equal(report.failure.actions.length, 3);
+  assert.match(report.failure.actions[0], /non-secret public marker/);
+  assert.match(report.failure.actions[1], /allowed sender/);
+  assert.match(report.failure.actions[2], /verify:scan-handoff:wait/);
+
+  const serialized = JSON.stringify(report);
+  assert.equal(serialized.includes('secret-token'), false);
+  assert.equal(serialized.includes('room-secret-id'), false);
+  assert.equal(serialized.includes('msg-secret'), false);
+  assert.equal(serialized.includes('user-secret'), false);
+});
+
 test('scan handoff check reports scan errors and empty room configuration', async () => {
   const scanError = await buildScanHandoffReport(baseConfig, {
     limit: 100,
@@ -468,6 +559,10 @@ test('scan handoff check CLI wait mode times out without weakening readiness or 
     assert.equal(report.wait.timeoutMs, 1);
     assert.equal(report.wait.pollIntervalMs, 1);
     assert.equal(report.wait.timedOut, true);
+    assert.equal(report.wait.finalReadyForStrictScan, false);
+    assert.equal(report.wait.lastFailureCode, 'no_configured_rooms');
+    assert.match(report.wait.lastFailureMessage, /no configured rooms/);
+    assert.match(report.wait.lastNextAction, /match\.roomIds/);
     assert.match(result.stderr, /next action: configure at least one match\.roomIds entry/);
     assert.doesNotMatch(result.stdout, /misskey-secret-token|metapi-secret-token|validation-secret-key|sk-brv-safe/);
     assert.doesNotMatch(result.stderr, /misskey-secret-token|metapi-secret-token|validation-secret-key|sk-brv-safe/);
