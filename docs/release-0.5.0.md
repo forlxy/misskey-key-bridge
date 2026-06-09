@@ -20,7 +20,7 @@ These are historical 0.5.0 release-preparation results. They describe the run th
 
 Current checkout evidence after the stricter scan handoff gate:
 
-- Current `npm run verify:release` passed with script syntax checks, 159 passed / 1 skipped unit tests, and clean staged and unstaged whitespace checks.
+- Current `npm run verify:release` passed with script syntax checks, 161 passed / 1 skipped unit tests, and clean staged and unstaged whitespace checks.
 - Current token-safe `npm run verify:scan-handoff -- config.local.json 100` reached real Misskey history and fetched 100 configured-room messages with no scan errors, but failed readiness because no allowed-sender handoff probe was observed.
 - Current `npm run verify:real -- config.local.json 300000 5` reached real Misskey, real Responses validation through `https://gancaopu.com/v1/responses`, real bridge-managed Meta API import, and Codex auth update, but failed the strict scan handoff requirement because the 5 scanned messages were all unmatched and the configured probe was not observed.
 - Current real verification startup improved after splitting temporary Meta API health readiness from route readiness: health passed in 591ms, route import completed at 20784ms, the Meta API import took 7238ms, and the full run ended in 32165ms. Import and scan still wait for route-ready before writing to the real downstream-key route.
