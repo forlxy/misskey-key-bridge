@@ -124,6 +124,45 @@ test('can skip runtime Meta API preflight for compatibility', async () => {
   ]);
 });
 
+test('can resolve an extracted public verification probe to a local key', async () => {
+  const events = [];
+  const result = await handleMisskeyEvent({
+    type: 'messagingMessage',
+    body: {
+      text: '/key sk-brv-safe',
+      roomId: 'room-1',
+      user: { id: 'u1', username: 'alice' },
+    },
+  }, config, {
+    saveMatchedContent: async (content) => events.push(['save', content]),
+    resolveExtractedKey: async (key) => {
+      events.push(['resolve', key]);
+      return key === 'sk-brv-safe' ? 'sk-valid123' : key;
+    },
+    validateKey: async (key) => {
+      events.push(['validate', key]);
+      return { ok: true, status: 200 };
+    },
+    importKey: async (key) => {
+      events.push(['import', key]);
+      return { success: true, action: 'created' };
+    },
+    updateCodexAuthKey: async (key) => {
+      events.push(['codexAuth', key]);
+      return { path: 'unused' };
+    },
+  });
+
+  assert.equal(result.status, 'imported');
+  assert.deepEqual(events, [
+    ['save', '/key sk-brv-safe'],
+    ['resolve', 'sk-brv-safe'],
+    ['validate', 'sk-valid123'],
+    ['import', 'sk-valid123'],
+    ['codexAuth', 'sk-valid123'],
+  ]);
+});
+
 test('ignores matching sender from another room', async () => {
   const result = await handleMisskeyEvent({
     type: 'messagingMessage',

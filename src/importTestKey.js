@@ -3,6 +3,7 @@ import { maskKey } from './keyExtractor.js';
 import { validateOpenAiCompatibleKey } from './keyValidator.js';
 import { importDownstreamKey } from './metapiClient.js';
 import { probeMetapi } from './realProbe.js';
+import { resolveValidationCredential } from './codexValidationConfig.js';
 
 function summarizeImportResult(result) {
   return {
@@ -45,14 +46,16 @@ export async function importConfiguredTestKey(config, deps = {}) {
     durationMs: Math.max(0, now() - startedAt),
     timings,
   });
-  const key = config.validation?.testKey || process.env.OPENAI_API_KEY;
-  if (!key) {
+  const credential = await (deps.resolveValidationCredential || resolveValidationCredential)(config, deps);
+  if (!credential.ok) {
     return finish({
       ok: false,
       status: 'missing_key',
-      message: 'OPENAI_API_KEY or validation.testKey is required for import-test',
+      message: credential.message || 'OPENAI_API_KEY, validation.testKey, or Codex auth.json is required for import-test',
     });
   }
+  const key = credential.key;
+  const validationOptions = credential.validation || config.validation;
 
   const validateKey = deps.validateKey || validateOpenAiCompatibleKey;
   const importKey = deps.importKey || importDownstreamKey;
@@ -65,17 +68,19 @@ export async function importConfiguredTestKey(config, deps = {}) {
         ok: false,
         status: 'metapi_unavailable',
         keyMasked: maskKey(key),
+        credentialSource: credential.source,
         metapi,
       });
     }
   }
 
-  const validation = await measureStep(timings, 'validationMs', now, () => validateKey(key, config.validation, deps.fetch));
+  const validation = await measureStep(timings, 'validationMs', now, () => validateKey(key, validationOptions, deps.fetch));
   if (!validation.ok) {
     return finish({
       ok: false,
       status: 'invalid_key',
       keyMasked: maskKey(key),
+      credentialSource: credential.source,
       validation,
     });
   }
@@ -88,6 +93,7 @@ export async function importConfiguredTestKey(config, deps = {}) {
       ok: false,
       status: 'import_failed',
       keyMasked: maskKey(key),
+      credentialSource: credential.source,
       validation: summarizeValidationResult(validation),
       message: error?.message || String(error),
     });
@@ -105,6 +111,7 @@ export async function importConfiguredTestKey(config, deps = {}) {
       ok: false,
       status: 'codex_auth_failed',
       keyMasked: maskKey(key),
+      credentialSource: credential.source,
       validation: summarizeValidationResult(validation),
       imported: summarizeImportResult(imported),
       message: error?.message || String(error),
@@ -114,6 +121,7 @@ export async function importConfiguredTestKey(config, deps = {}) {
     ok: true,
     status: 'imported',
     keyMasked: maskKey(key),
+    credentialSource: credential.source,
     validation: summarizeValidationResult(validation),
     imported: summarizeImportResult(imported),
     codexAuth,

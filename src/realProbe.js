@@ -9,6 +9,7 @@ import { createTimeoutSignal, mergeSignals } from './timeout.js';
 import { fetchRoomTimeline, timelineMessageToEvent } from './misskeyChatHistory.js';
 import { normalizeMisskeyEvent } from './message.js';
 import { messageMatches } from './matcher.js';
+import { resolveValidationCredential } from './codexValidationConfig.js';
 
 async function mapWithConcurrency(items, concurrency, mapper) {
   const results = new Array(items.length);
@@ -185,7 +186,10 @@ export async function probeMisskey(config, fetchImpl = globalThis.fetch, options
 
   const roomIds = config.match?.roomIds || [];
   const probeConcurrency = Math.max(1, Math.trunc(Number(misskey.probeConcurrency || 3)));
-  const roomChecksPromise = mapWithConcurrency(roomIds.slice(0, 5), probeConcurrency, async (roomId) => {
+  const roomChecksPromise = mapWithConcurrency(roomIds.slice(0, 5).map((roomId, index) => ({
+    roomId,
+    roomIndex: index + 1,
+  })), probeConcurrency, async ({ roomId, roomIndex }) => {
     const roomResponse = await fetchWithTimeout(fetchImpl, new URL('/api/chat/rooms/show', baseUrl), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -193,7 +197,7 @@ export async function probeMisskey(config, fetchImpl = globalThis.fetch, options
     }, probeTimeoutMs, 'Misskey room probe');
     const room = await readJsonResponse(roomResponse);
     return {
-      roomId,
+      roomIndex,
       ok: roomResponse.ok,
       status: roomResponse.status,
       isJoined: room.isJoined,
@@ -201,7 +205,10 @@ export async function probeMisskey(config, fetchImpl = globalThis.fetch, options
     };
   });
 
-  const historyChecksPromise = mapWithConcurrency(roomIds.slice(0, 3), probeConcurrency, async (roomId) => {
+  const historyChecksPromise = mapWithConcurrency(roomIds.slice(0, 3).map((roomId, index) => ({
+    roomId,
+    roomIndex: index + 1,
+  })), probeConcurrency, async ({ roomId, roomIndex }) => {
     const messages = await fetchRoomTimeline(misskey, roomId, {
       limit: Math.min(20, Math.max(1, Number(misskey.historyProbeLimit || 5))),
       timeoutMs: probeTimeoutMs,
@@ -211,7 +218,7 @@ export async function probeMisskey(config, fetchImpl = globalThis.fetch, options
       const normalized = normalizeMisskeyEvent(timelineMessageToEvent(message, misskey.historyEventType || 'chatMessage'), config.message || {});
       if (messageMatches(normalized, config.match || {})) matched += 1;
     }
-    return { roomId, fetched: messages.length, matched };
+    return { roomIndex, fetched: messages.length, matched };
   });
   const streamCheckPromise = misskey.probeStreaming === false
     ? { ok: true, skipped: true, message: 'disabled by misskey.probeStreaming=false' }
@@ -234,15 +241,21 @@ export async function probeMisskey(config, fetchImpl = globalThis.fetch, options
 
 export async function probeValidation(config, fetchImpl = globalThis.fetch) {
   const validation = config.validation || {};
-  const key = validation.testKey || process.env.OPENAI_API_KEY;
-  if (!key) {
-    return result('validation', false, { message: 'OPENAI_API_KEY or validation.testKey is required for a real probe' });
+  const credential = await resolveValidationCredential(config);
+  if (!credential.ok) {
+    return result('validation', false, {
+      message: credential.message || 'OPENAI_API_KEY, validation.testKey, or Codex auth.json is required for a real probe',
+    });
   }
-  const validationResult = await validateOpenAiCompatibleKey(key, validation, fetchImpl);
+  const key = credential.key;
+  const validationOptions = credential.validation || validation;
+  const validationResult = await validateOpenAiCompatibleKey(key, validationOptions, fetchImpl);
   return result('validation', validationResult.ok, {
     status: validationResult.status,
-    endpoint: String(buildOpenAiCompatibleUrl(validation.baseUrl, validation.endpoint)),
+    endpoint: String(buildOpenAiCompatibleUrl(validationOptions.baseUrl, validationOptions.endpoint)),
     keyMasked: maskKey(key),
+    credentialSource: credential.source,
+    ...(credential.provider ? { provider: credential.provider } : {}),
     ...(validationResult.durationMs !== undefined ? { validationDurationMs: validationResult.durationMs } : {}),
     ...(validationResult.attempts !== undefined ? { validationAttempts: validationResult.attempts } : {}),
     ...(validationResult.requestId ? { requestId: validationResult.requestId } : {}),

@@ -8,12 +8,13 @@ import { scanConfiguredRooms } from './misskeyChatHistory.js';
 import { CLI_HELP, parseCliArgs } from './cliArgs.js';
 import { importConfiguredTestKey } from './importTestKey.js';
 import { createMetapiPreflight } from './metapiPreflight.js';
+import { removeDisabledTlsVerification } from './tlsEnvironment.js';
 
 const args = process.argv.slice(2);
 const { help, probe, scanOnce, importTestKey, scanLimit, configPath } = parseCliArgs(args);
 
 function logRuntimeError(error, context = {}) {
-  const prefix = context.roomId ? `room ${context.roomId}` : 'runtime';
+  const prefix = Number.isInteger(context.roomIndex) ? `room ${context.roomIndex}` : 'runtime';
   console.error(`${prefix}: ${error?.message || String(error)}`);
 }
 
@@ -33,24 +34,38 @@ function formatFatalError(error) {
   return error?.message || String(error);
 }
 
+function addEnvironmentReport(report, environment) {
+  return {
+    ...report,
+    environment: {
+      ...(report.environment || {}),
+      ...environment,
+    },
+  };
+}
+
 async function main() {
   if (help) {
     console.log(CLI_HELP);
     return 0;
   }
 
+  const environment = {
+    tlsVerificationDisabledEnvRemoved: removeDisabledTlsVerification(),
+  };
+
   const config = await loadConfig(configPath);
   assertConfig(config);
 
   if (probe) {
     const report = await runRealProbe(config);
-    console.log(JSON.stringify(report, null, 2));
+    console.log(JSON.stringify(addEnvironmentReport(report, environment), null, 2));
     return report.ok ? 0 : 1;
   }
 
   if (importTestKey) {
     const report = await importConfiguredTestKey(config);
-    console.log(JSON.stringify(report, null, 2));
+    console.log(JSON.stringify(addEnvironmentReport(report, environment), null, 2));
     return report.ok ? 0 : 1;
   }
 
@@ -93,11 +108,16 @@ async function main() {
     console.log(JSON.stringify({
       scanned: results.length,
       counts,
+      handoff: {
+        imported: Number(counts.imported || 0),
+        duplicate: Number(counts.duplicate_key || 0),
+      },
       durationMs: Math.max(0, Date.now() - startedAt),
       queue: eventQueue.stats(),
       metapiPreflight: metapiPreflight.stats(),
+      environment,
     }, null, 2));
-    return 0;
+    return counts.scan_error > 0 ? 1 : 0;
   }
 
   const stream = new MisskeyStream(config.misskey, handleEvent, {

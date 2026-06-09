@@ -28,6 +28,7 @@ Build a lightweight local automation service that monitors Misskey group-like ch
 4. API key validation:
    - Extract a key from matched content by configurable regular expression.
    - Validate it against a known Base URL with an OpenAI-compatible `POST /v1/responses` request by default.
+   - For real verification, resolve the validation credential from `validation.testKey`, `OPENAI_API_KEY`, or the active Codex `config.toml`/`auth.json` Responses provider.
    - Accept either root Base URLs or Base URLs that already end in `/v1`.
    - Keep a configurable legacy `POST /v1/chat/completions` mode for providers that do not support Responses.
    - Consider HTTP 2xx with a parseable JSON response as valid.
@@ -36,7 +37,7 @@ Build a lightweight local automation service that monitors Misskey group-like ch
 5. Meta API update:
    - After validation, call Meta API to import the key.
    - Use an idempotent import endpoint so repeated messages do not create duplicates.
-   - Allow metadata such as name, group, tags, supported models, and enabled state.
+   - Allow metadata such as name, groupName, tags, supported models, and enabled state.
    - Bound request time so a stuck Meta API service does not stall the bridge indefinitely.
 
 6. Local Codex update:
@@ -47,7 +48,9 @@ Build a lightweight local automation service that monitors Misskey group-like ch
 7. Testing:
    - Unit tests must cover matching, saving, extraction, validation, Meta API import behavior, and streaming event routing without live external services.
    - Meta API route tests must cover create, update, and invalid payload cases.
-   - Real local verification must include the configured AI provider and Misskey access where available.
+   - Real local verification must include the configured AI provider and Misskey access where available, and release real verification must fail fast before bridge-managed real verification when scan-handoff readiness is missing, then prove three consecutive bridge-managed passes. A release real pass must not be based only on all-unmatched scanned messages.
+   - Real local verification may use a configured public scan handoff probe to avoid posting a real API key into Misskey history, but that mapping must be limited to the bridge-managed verification runner.
+   - A token-safe scan handoff input check must be available to diagnose whether recent configured-room history contains a current-rule matched key-like input or public probe before running the heavier real gate, and `verify:release:real` must use that check before starting bridge-managed real verification.
    - Real local verification should include a temporary Meta API instance when the main local service is not already running.
 
 ## Non-goals
@@ -65,4 +68,5 @@ Build a lightweight local automation service that monitors Misskey group-like ch
 - Duplicate imports update the existing Meta API downstream key instead of failing.
 - Repeated key messages do not create unbounded duplicate validation/import requests.
 - A one-shot scan can read recent configured-room history and report status counts without logging message contents.
+- A scan handoff input check can report missing public-probe or sender-rule evidence without logging message contents, tokens, keys, raw room ids, or raw message ids.
 - Tests pass locally for the bridge project and the touched Meta API route.

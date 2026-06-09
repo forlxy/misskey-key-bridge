@@ -26,6 +26,6 @@ export const CLI_HELP = `Usage:
 Options:
   --probe            Run a real probe and print the report.
   --scan-once        Scan configured rooms once, then exit.
-  --import-test-key  Validate OPENAI_API_KEY or validation.testKey, import it, then exit.
+  --import-test-key  Validate OPENAI_API_KEY, validation.testKey, or Codex auth.json, import it, then exit.
   --limit n          Limit messages scanned with --scan-once.
   -h, --help         Show this help text.`;

@@ -19,6 +19,24 @@ test('fetches Misskey chat room timeline with bounded limit', async () => {
   assert.equal(calls[0].signal instanceof AbortSignal, true);
 });
 
+test('does not include non-JSON response body in history errors', async () => {
+  await assert.rejects(
+    fetchRoomTimeline({
+      baseUrl: 'https://misskey.example',
+      token: 'token',
+    }, 'room-1', {}, async () => new Response('secret token sk-sensitive123', {
+      status: 502,
+      headers: { 'content-type': 'text/plain' },
+    })),
+    (error) => {
+      assert.match(error.message, /Misskey history response is not JSON: HTTP 502/);
+      assert.doesNotMatch(error.message, /sk-sensitive123/);
+      assert.doesNotMatch(error.message, /secret token/);
+      return true;
+    },
+  );
+});
+
 test('converts timeline message into pipeline event', () => {
   assert.deepEqual(timelineMessageToEvent({ id: 'm1', text: 'hello' }, 'chatMessage'), {
     type: 'chatMessage',
@@ -115,7 +133,7 @@ test('continues scanning other rooms when one room fails', async () => {
       roomIds: ['room-ok', 'room-fail'],
     },
   }, async (event, meta) => ({ status: `${meta.roomId}:${event.body.id}` }), {
-    onError: (error, meta) => errors.push([meta.roomId, error.message]),
+    onError: (error, meta) => errors.push([meta.roomIndex, error.message]),
     fetch: async (url, init) => {
       const roomId = JSON.parse(init.body).roomId;
       if (roomId === 'room-fail') {
@@ -127,9 +145,9 @@ test('continues scanning other rooms when one room fails', async () => {
 
   assert.deepEqual(results, [
     { status: 'room-ok:m1' },
-    { status: 'scan_error', roomId: 'room-fail', message: 'room timed out' },
+    { status: 'scan_error', roomIndex: 2, message: 'room timed out' },
   ]);
-  assert.deepEqual(errors, [['room-fail', 'room timed out']]);
+  assert.deepEqual(errors, [[2, 'room timed out']]);
 });
 
 test('can fail fast on room scan errors', async () => {

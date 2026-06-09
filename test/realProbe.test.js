@@ -90,11 +90,24 @@ test('runs real probe checks with injected transport', async () => {
   assert.equal(report.checks.find((check) => check.name === 'misskey').streamCheck.ok, true);
   assert.equal(report.checks.find((check) => check.name === 'misskey').streamCheck.host, 'misskey.example');
   assert.equal(report.checks.find((check) => check.name === 'misskey').streamCheck.subscribedChannels, 1);
+  assert.deepEqual(report.checks.find((check) => check.name === 'misskey').roomChecks, [{
+    roomIndex: 1,
+    ok: true,
+    status: 200,
+    isJoined: true,
+    namePresent: true,
+  }]);
+  assert.deepEqual(report.checks.find((check) => check.name === 'misskey').historyChecks, [{
+    roomIndex: 1,
+    fetched: 1,
+    matched: 1,
+  }]);
   assert.equal(report.checks.find((check) => check.name === 'validation').requestId, 'req-probe-1');
   assert.equal(report.checks.find((check) => check.name === 'validation').responseId, 'resp-1');
   assert.equal(typeof report.checks.find((check) => check.name === 'validation').clientRequestId, 'string');
   assert.equal(typeof report.checks.find((check) => check.name === 'validation').validationDurationMs, 'number');
   assert.equal(JSON.stringify(report.checks.find((check) => check.name === 'misskey').streamCheck).includes('misskey-token'), false);
+  assert.equal(JSON.stringify(report).includes('room-1'), false);
   assert.deepEqual(OpenWebSocket.instances.map((socket) => socket.sent.map((message) => JSON.parse(message))), [[{
     type: 'connect',
     body: {

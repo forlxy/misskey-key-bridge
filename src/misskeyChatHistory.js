@@ -6,7 +6,8 @@ async function readJson(response) {
   try {
     return JSON.parse(text);
   } catch {
-    throw new Error(`Misskey history response is not JSON: ${text.slice(0, 120)}`);
+    const contentType = response.headers.get('content-type') || 'unknown';
+    throw new Error(`Misskey history response is not JSON: HTTP ${response.status}, content-type=${contentType}`);
   }
 }
 
@@ -81,7 +82,8 @@ export async function scanConfiguredRooms(config, handler, options = {}) {
     options.concurrency ?? config.misskey?.historyConcurrency,
     4,
   );
-  const perRoomResults = await mapWithConcurrency(roomIds, concurrency, async (roomId) => {
+  const roomEntries = roomIds.map((roomId, index) => ({ roomId, roomIndex: index + 1 }));
+  const perRoomResults = await mapWithConcurrency(roomEntries, concurrency, async ({ roomId, roomIndex }) => {
     try {
       const messages = await fetchRoomTimeline(config.misskey, roomId, {
         limit,
@@ -92,17 +94,17 @@ export async function scanConfiguredRooms(config, handler, options = {}) {
       }, fetchImpl);
       const results = [];
       for (const message of messages.slice().reverse()) {
-        results.push(await handler(timelineMessageToEvent(message, eventType), { roomId, messageId: message.id }));
+        results.push(await handler(timelineMessageToEvent(message, eventType), { roomId, roomIndex, messageId: message.id }));
       }
       return results;
     } catch (error) {
       if (failFast) throw error;
       const result = {
         status: 'scan_error',
-        roomId,
+        roomIndex,
         message: error?.message || String(error),
       };
-      onError(error, { roomId });
+      onError(error, { roomIndex });
       return [result];
     }
   });

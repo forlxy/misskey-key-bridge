@@ -48,6 +48,9 @@
       "maxEntries": 500
     }
   },
+  "verification": {
+    "scanHandoffProbeKey": "sk-brv-safe"
+  },
   "validation": {
     "baseUrl": "https://ai2.hhhl.cc/v1",
     "endpoint": "responses",

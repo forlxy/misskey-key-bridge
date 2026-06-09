@@ -132,10 +132,61 @@ test('reports missing key for import test', async () => {
     validation: {
       baseUrl: 'https://api.example/v1',
     },
+  }, {
+    resolveValidationCredential: async () => ({
+      ok: false,
+      message: 'Codex auth.json is missing OPENAI_API_KEY',
+    }),
   });
 
   assert.equal(report.ok, false);
   assert.equal(report.status, 'missing_key');
+});
+
+test('uses Codex validation credential without printing the raw key', async () => {
+  const calls = [];
+  const report = await importConfiguredTestKey({
+    ...config,
+    validation: {
+      baseUrl: 'https://placeholder.example/v1',
+      endpoint: 'responses',
+    },
+  }, {
+    probeMetapi: async () => ({ ok: true }),
+    resolveValidationCredential: async () => ({
+      ok: true,
+      source: 'codex',
+      provider: 'mine',
+      key: 'codex-secret-key',
+      validation: {
+        baseUrl: 'https://codex-provider.example/v1',
+        endpoint: 'responses',
+        model: 'gpt-codex',
+      },
+    }),
+    validateKey: async (key, validation) => {
+      calls.push(['validate', key, validation.baseUrl, validation.model]);
+      return { ok: true, status: 200 };
+    },
+    importKey: async (key) => {
+      calls.push(['import', key]);
+      return { success: true, action: 'created', item: { id: 'key-1' } };
+    },
+    updateCodexAuthKey: async (key) => {
+      calls.push(['codexAuth', key]);
+      return { skipped: true };
+    },
+  });
+
+  assert.equal(report.ok, true);
+  assert.equal(report.credentialSource, 'codex');
+  assert.equal(report.keyMasked, 'code****-key');
+  assert.deepEqual(calls, [
+    ['validate', 'codex-secret-key', 'https://codex-provider.example/v1', 'gpt-codex'],
+    ['import', 'codex-secret-key'],
+    ['codexAuth', 'codex-secret-key'],
+  ]);
+  assert.doesNotMatch(JSON.stringify(report), /codex-secret-key/);
 });
 
 test('checks Meta API before validating the configured test key', async () => {

@@ -12,6 +12,8 @@
     "probe": "node src/index.js --probe",
     "import-test": "node src/index.js --import-test-key",
     "scan": "node src/index.js --scan-once",
+    "verify:scan-handoff": "node scripts/scan-handoff-check.mjs",
+    "verify:scan-handoff:wait": "node scripts/scan-handoff-check.mjs --wait",
     "verify:real": "node scripts/real-verify-with-metapi.mjs",
     "verify:release": "node scripts/release-check.mjs",
     "verify:release:real": "node scripts/release-check.mjs --real",

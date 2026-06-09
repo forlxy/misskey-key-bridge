@@ -46,6 +46,8 @@ npm test
 npm run probe -- config.local.json
 npm run scan -- config.local.json 5
 npm run import-test -- config.local.json
+npm run verify:scan-handoff -- config.local.json 100
+npm run verify:scan-handoff:wait -- config.local.json 100 300000 10000
 npm run verify:real -- config.local.json 300000 5
 npm run verify:release
 npm run verify:release:real -- config.local.json 300000 5
@@ -57,9 +59,15 @@ npm run publish:private
 
 `scan` reads recent real room messages through `chat/messages/room-timeline` and sends them through the same matching pipeline used by live events.
 
-`import-test` validates `OPENAI_API_KEY` or `validation.testKey`, imports it into Meta API, and updates Codex auth when configured. It requires the configured Meta API service to be reachable and reports validation request ids for real-provider troubleshooting.
+`import-test` validates `validation.testKey`, `OPENAI_API_KEY`, or the active Codex `config.toml`/`auth.json` credential, imports it into Meta API, and updates Codex auth when configured. It requires the configured Meta API service to be reachable and reports validation request ids for real-provider troubleshooting.
 
-`verify:real` starts a temporary sibling Meta API downstream-key route on a system-assigned loopback port, applies local environment overrides, runs probe/import-test/scan against real Misskey and AI settings, and stops only the child process it started. It keeps the migrated empty SQLite template in `.real-verify/` to avoid repeated migration cost, writes per-run temporary files under ignored `.tmp/real-verify-runs/`, receives the child listen hint over IPC with TCP/file/stdout fallbacks, and overlaps the real scan with probe/import checks where the runner can do so safely.
+`probe`, `scan`, and `import-test` remove an inherited `NODE_TLS_REJECT_UNAUTHORIZED=0` setting before making real network requests and include `environment.tlsVerificationDisabledEnvRemoved` in their JSON reports.
+
+`verify:scan-handoff` reads recent configured-room history and reports, without printing message content or raw ids, whether the current sender/content/room rules have a key-like scan input ready for strict real verification. It caps the per-room history limit at 100, reports both the requested and effective limits, and includes a structured `failure` code and next action when the input is not ready. It also reports sender-rule counts and whether the current Misskey token user matches those sender rules, without printing the user's raw id, username, or acct. With `verification.scanHandoffProbeKey` configured, it requires that public marker to appear under the current rules. It removes an inherited `NODE_TLS_REJECT_UNAUTHORIZED=0` setting before making real network requests and reports that as a boolean. `verify:scan-handoff:wait` repeats the same token-safe check until `readyForStrictScan=true` or the timeout expires, then prints only the final report plus a wait summary. These are blocker diagnostics, not replacements for `verify:release:real`.
+
+`verify:real` starts a temporary sibling Meta API downstream-key route on a system-assigned loopback port, applies local environment overrides, runs probe/import-test/scan against real Misskey and AI settings, and stops only the child process it started. Real validation uses `validation.testKey` from `config.local.json`, `OPENAI_API_KEY` from the environment, or the active Codex `config.toml`/`auth.json` when the provider uses the Responses protocol. It keeps the migrated empty SQLite template in `.real-verify/` to avoid repeated migration cost, writes per-run temporary files under ignored `.tmp/real-verify-runs/`, receives the child listen hint over IPC with TCP/file/stdout fallbacks, starts health before the real downstream route finishes registering, and gates import/scan writes on a separate route-ready signal.
+
+For scan-path handoff verification without posting a real API key into Misskey history, set `verification.scanHandoffProbeKey` to a short public marker that matches `key.extractRegex`, such as `sk-brv-safe`, then send a configured-room message that otherwise matches the normal sender/content rules and contains that marker. `npm run verify:scan-handoff -- config.local.json 100` can confirm whether recent history contains that safe input before running the heavier real gate. During the default in-process `verify:real` mode, only that public marker is mapped to the local validation credential. Normal service mode and `--subprocess-checks` do not enable this mapping.
 
 ## Runtime
 
@@ -71,12 +79,15 @@ The service logs connection status and masked key outcomes only. A live stream c
 
 ## Release Gate
 
-Before treating a local version as releasable, run:
+Before treating a local version as releasable, provide `validation.testKey` in `config.local.json`, `OPENAI_API_KEY` in the environment, or an active Codex `config.toml`/`auth.json` Responses provider. Then run:
 
 ```powershell
+# Or set validation.testKey in config.local.json.
 $env:OPENAI_API_KEY = 'sk-...'
 npm run verify:release:real -- config.local.json 300000 5
 ```
+
+`verify:release:real` runs the normal release checks first, then runs the token-safe scan handoff check with the same scan limit before starting real verification. After that precheck succeeds, it runs three consecutive bridge-managed real verification passes by default. Each pass requires the real scan to read the requested number of messages, avoid `scan_error`, and observe at least one imported handoff from the Misskey scan path: either a matched real key, or a matched public probe that the bridge-managed verification runner maps to the local validation credential. A scan with only unmatched messages is reported as missing handoff evidence, not as a release pass. Use `verification.scanHandoffProbeKey` for this gate when posting a real key into Misskey history would expose a secret.
 
 The normal local Meta API at `127.0.0.1:4000` may be stopped; `verify:real` is the bridge-managed real path for that case.
 

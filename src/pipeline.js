@@ -18,7 +18,10 @@ export async function handleMisskeyEvent(event, config, deps = {}) {
   }
 
   await (deps.saveMatchedContent || saveMatchedContent)(message.content, config.output);
-  const key = extractKey(message.content, config.key?.extractRegex);
+  const extractedKey = extractKey(message.content, config.key?.extractRegex);
+  const key = deps.resolveExtractedKey
+    ? await deps.resolveExtractedKey(extractedKey, { event, message, config })
+    : extractedKey;
   if (!key) return { status: 'saved_no_key' };
 
   const runExternalUpdate = async () => {

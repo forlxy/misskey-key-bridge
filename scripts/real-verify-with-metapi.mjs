@@ -13,6 +13,7 @@ import { createMetapiPreflight } from '../src/metapiPreflight.js';
 import { handleMisskeyEvent } from '../src/pipeline.js';
 import { probeCodexAuth, probeMisskey, probeValidation } from '../src/realProbe.js';
 import { assertHttpsOrLoopbackUrl } from '../src/safeUrl.js';
+import { resolveValidationCredential } from '../src/codexValidationConfig.js';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const HEALTH_BEFORE_LISTEN_MAX_POLL_MS = 1000;
@@ -146,6 +147,60 @@ export function createMetapiListenHint(child, options = {}) {
       await sleep(50);
     }
   }
+}
+
+export function createMetapiRouteReadyHint(child, options = {}) {
+  let buffer = '';
+  let settled = false;
+  let stopped = false;
+  let resolveHint;
+  let rejectHint;
+  const now = options.now || Date.now;
+  const parentStartedAt = options.parentStartedAt || now();
+  const promise = new Promise((resolve, reject) => {
+    resolveHint = resolve;
+    rejectHint = reject;
+  });
+  const cleanup = () => {
+    stopped = true;
+    child.stdout?.off?.('data', onData);
+    child.off?.('message', onMessage);
+    child.off?.('exit', onExit);
+  };
+  const finish = (hint) => {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    const receivedMs = Math.max(0, now() - parentStartedAt);
+    resolveHint({
+      ...hint,
+      receivedMs,
+      lagMs: Math.max(0, receivedMs - Number(hint.elapsedMs || 0)),
+    });
+  };
+  function onData(chunk) {
+    buffer += String(chunk);
+    const match = buffer.match(/\[minimal-metapi\] routes:register:end \+(\d+)ms/);
+    if (match) {
+      finish({ readySource: 'stdout-routes-ready', elapsedMs: Number(match[1]) });
+    }
+    if (buffer.length > 20000) buffer = buffer.slice(-10000);
+  }
+  function onMessage(message) {
+    if (message?.type === 'routes-ready' && Number.isFinite(message.elapsedMs)) {
+      finish({ readySource: 'ipc-routes-ready', elapsedMs: message.elapsedMs });
+    }
+  }
+  function onExit() {
+    if (settled || stopped) return;
+    settled = true;
+    cleanup();
+    rejectHint(new Error(`Meta API exited before route ready: exit=${child.exitCode} signal=${child.signalCode}`));
+  }
+  child.stdout?.on?.('data', onData);
+  child.on?.('message', onMessage);
+  child.once?.('exit', onExit);
+  return { promise, stop: cleanup };
 }
 
 export function waitForTcpListenHint(baseUrl, child, options = {}) {
@@ -326,6 +381,39 @@ function runNode(args, env) {
       resolveRun({ code: null, signal: null, stdout, stderr, error: error.message, durationMs: Math.max(0, Date.now() - startedAt) });
     });
   });
+}
+
+export function withTlsVerificationEnv(env) {
+  const next = { ...env };
+  if (next.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
+    delete next.NODE_TLS_REJECT_UNAUTHORIZED;
+  }
+  return next;
+}
+
+export function createMetapiChildEnv(env, {
+  port,
+  metapiDataDir,
+  authToken,
+  proxyToken,
+  templateExists,
+  listenHintPath,
+}) {
+  return {
+    ...withTlsVerificationEnv(env),
+    PORT: String(port),
+    HOST: '127.0.0.1',
+    DATA_DIR: metapiDataDir,
+    AUTH_TOKEN: authToken,
+    PROXY_TOKEN: proxyToken,
+    METAPI_STARTUP_TIMING: '1',
+    METAPI_REQUEST_LOGGER: '0',
+    METAPI_DISABLE_BACKGROUND_SERVICES: '1',
+    METAPI_DEFER_STARTUP_ROUTE_REBUILD: '1',
+    METAPI_FAST_SMOKE_STARTUP: '1',
+    BRIDGE_REAL_VERIFY_SKIP_MIGRATIONS: templateExists ? '1' : '0',
+    BRIDGE_REAL_VERIFY_LISTEN_FILE: listenHintPath,
+  };
 }
 
 async function fetchJsonWithTimeout(fetchImpl, url, init, timeoutMs, label) {
@@ -511,7 +599,8 @@ async function withTemporaryEnv(env, action) {
   const previousEnv = {};
   for (const key of Object.keys(env)) {
     previousEnv[key] = process.env[key];
-    process.env[key] = env[key];
+    if (env[key] === undefined) delete process.env[key];
+    else process.env[key] = env[key];
   }
   try {
     return await action();
@@ -531,8 +620,40 @@ async function loadVerifiedConfig(configPath, env) {
   });
 }
 
-function resolveValidationKey(config) {
-  return config.validation?.testKey || process.env.OPENAI_API_KEY;
+export function resolveValidationKey(config, env = process.env) {
+  return config.validation?.testKey || env.OPENAI_API_KEY;
+}
+
+export async function resolveRealValidationCredential(config, env = process.env, deps = {}) {
+  return await (deps.resolveValidationCredential || resolveValidationCredential)(config, {
+    ...deps,
+    env,
+  });
+}
+
+export function withValidationCredential(config, credential) {
+  if (!credential?.ok) return config;
+  const validation = {
+    ...(config.validation || {}),
+    ...(credential.validation || {}),
+    testKey: credential.key,
+  };
+  if (credential.source === 'codex') validation.endpoint = 'responses';
+  return {
+    ...config,
+    validation,
+  };
+}
+
+export function withValidationCredentialEnv(env, credential) {
+  if (!credential?.ok) return env;
+  return {
+    ...env,
+    OPENAI_API_KEY: credential.key,
+    ...(credential.validation?.baseUrl ? { VALIDATION_BASE_URL: credential.validation.baseUrl } : {}),
+    ...(credential.source === 'codex' ? { VALIDATION_ENDPOINT: 'responses' } : {}),
+    ...(credential.validation?.model ? { VALIDATION_MODEL: credential.validation.model } : {}),
+  };
 }
 
 function cachedProbeValidation(probeReport, expectedKey) {
@@ -602,13 +723,66 @@ export function scanReportPassed(scanReport, expectedLimit) {
   const scanned = Number(scanReport?.scanned ?? 0);
   const expected = Math.max(1, Math.trunc(Number(expectedLimit || 1)));
   const scanErrors = Number(scanReport?.counts?.scan_error || 0);
-  return scanned >= expected && scanErrors === 0;
+  const imported = Number(scanReport?.counts?.imported || 0);
+  return scanned >= expected && scanErrors === 0 && imported > 0;
+}
+
+export function scanReportFailureMessage(scanReport, expectedLimit) {
+  if (scanReportPassed(scanReport, expectedLimit)) return '';
+  const scanned = Number(scanReport?.scanned ?? 0);
+  const expected = Math.max(1, Math.trunc(Number(expectedLimit || 1)));
+  const scanErrors = Number(scanReport?.counts?.scan_error || 0);
+  const imported = Number(scanReport?.counts?.imported || 0);
+  if (scanned < expected) {
+    return `real scan read ${scanned}/${expected} requested messages`;
+  }
+  if (scanErrors > 0) {
+    return `real scan recorded ${scanErrors} scan_error result(s)`;
+  }
+  if (imported < 1) {
+    const probe = scanReport?.handoff?.probe;
+    if (probe?.configured && Number(probe.observed || 0) < 1) {
+      return 'real scan did not observe the configured scan handoff probe';
+    }
+    if (probe?.configured) {
+      return 'real scan observed the configured scan handoff probe but did not import it';
+    }
+    return 'real scan did not import any matched valid key';
+  }
+  return 'real scan did not complete successfully';
+}
+
+export function createScanHandoffProbe(config, env = process.env) {
+  const probeKey = typeof config?.verification?.scanHandoffProbeKey === 'string'
+    ? config.verification.scanHandoffProbeKey.trim()
+    : '';
+  if (!probeKey) return null;
+  const validationKey = resolveValidationKey(config, env);
+  if (!validationKey) return null;
+  if (probeKey === validationKey) {
+    throw new Error('verification.scanHandoffProbeKey must be a non-secret marker different from the validation credential');
+  }
+  let observed = 0;
+  return {
+    resolveExtractedKey: (key) => {
+      if (key === probeKey) {
+        observed += 1;
+        return validationKey;
+      }
+      return key;
+    },
+    stats: () => ({
+      configured: true,
+      observed,
+    }),
+  };
 }
 
 async function runInProcessChecks(options, env, config, readyPromise = null, metapiReadyPromise = readyPromise) {
   return await withTemporaryEnv({
     METAPI_BASE_URL: env.METAPI_BASE_URL,
     METAPI_TOKEN: env.METAPI_TOKEN,
+    NODE_TLS_REJECT_UNAUTHORIZED: env.NODE_TLS_REJECT_UNAUTHORIZED,
   }, async () => {
     const checkConfig = withRealVerifyProbeDefaults(config);
     const metapiPreflight = createMetapiPreflight(checkConfig, readyPromise ? {
@@ -623,10 +797,12 @@ async function runInProcessChecks(options, env, config, readyPromise = null, met
     const scanStartedAt = Date.now();
     const keyRegistry = createKeyRegistry(checkConfig.key?.dedupe || {});
     const eventQueue = createAsyncQueue(checkConfig.runtime?.eventQueue || {});
+    const scanHandoffProbe = createScanHandoffProbe(checkConfig, env);
     const scanPromise = settlePromise((async () => {
       const results = await scanConfiguredRooms(checkConfig, (event) => eventQueue.add(() => handleMisskeyEvent(event, checkConfig, {
         keyRegistry,
         metapiPreflight: gatedMetapiPreflight,
+        ...(scanHandoffProbe ? { resolveExtractedKey: scanHandoffProbe.resolveExtractedKey } : {}),
       })), {
         limit: options.scanLimit,
         onError: () => {},
@@ -671,6 +847,12 @@ async function runInProcessChecks(options, env, config, readyPromise = null, met
     const scanReport = {
       scanned: results.length,
       counts,
+      handoff: {
+        requiredStatus: 'imported',
+        imported: Number(counts.imported || 0),
+        passed: Number(counts.imported || 0) > 0,
+        probe: scanHandoffProbe ? scanHandoffProbe.stats() : { configured: false, observed: 0 },
+      },
       durationMs: Math.max(0, Date.now() - scanStartedAt),
       actualDurationMs,
       overlappedProbeImport: true,
@@ -694,7 +876,7 @@ async function runInProcessChecks(options, env, config, readyPromise = null, met
         code: scanReportPassed(scanReport, options.scanLimit) ? 0 : 1,
         durationMs: scanReport.durationMs,
         report: scanReport,
-        stderr: scanReportPassed(scanReport, options.scanLimit) ? '' : 'real scan did not complete successfully',
+        stderr: scanReportFailureMessage(scanReport, options.scanLimit),
       },
     };
   });
@@ -708,10 +890,11 @@ async function runSubprocessChecks(options, env) {
   const scan = await scanPromise;
   const scanReport = parseLastJsonObject(scan.stdout);
   const scanPassed = scan.code === 0 && scanReportPassed(scanReport, options.scanLimit);
+  const scanFailure = scanReportFailureMessage(scanReport, options.scanLimit);
   return {
     probe: { ...probe, report: parseLastJsonObject(probe.stdout), stderr: probe.stderr.trim() },
     importTest: { ...importTest, report: parseLastJsonObject(importTest.stdout), stderr: importTest.stderr.trim() },
-    scan: { ...scan, code: scanPassed ? 0 : scan.code || 1, report: scanReport, stderr: scanPassed ? scan.stderr.trim() : [scan.stderr.trim(), 'real scan did not complete successfully'].filter(Boolean).join('\n') },
+    scan: { ...scan, code: scanPassed ? 0 : scan.code || 1, report: scanReport, stderr: scanPassed ? scan.stderr.trim() : [scan.stderr.trim(), scanFailure].filter(Boolean).join('\n') },
   };
 }
 
@@ -863,26 +1046,24 @@ function createReply(res) {
   };
 }
 
+let closing = false;
+let routesReady = false;
 const app = createRouteAdapter();
 stage('http-adapter:created');
-stage('routes:import:start');
-const { downstreamApiKeysRoutes } = await import(${JSON.stringify(routeUrl)});
-stage('routes:import:end');
-stage('routes:register:start');
-await app.register(downstreamApiKeysRoutes);
-stage('routes:register:end');
-
-let closing = false;
 const server = createServer(async (req, res) => {
   try {
     const parsedUrl = new URL(req.url || '/', \`http://\${host}:\${port}\`);
     if (req.method === 'GET' && parsedUrl.pathname === '/api/desktop/health') {
-      sendJson(res, 200, { ok: true });
+      sendJson(res, 200, { ok: true, routesReady });
       return;
     }
     const authorization = req.headers.authorization || '';
     if (authorization !== \`Bearer \${authToken}\`) {
       sendJson(res, 401, { success: false, message: 'Unauthorized' });
+      return;
+    }
+    if (!routesReady) {
+      sendJson(res, 503, { success: false, message: 'Meta API route is still starting' });
       return;
     }
     const route = app.routes.find((item) => item.method === req.method && item.match(parsedUrl.pathname));
@@ -928,42 +1109,55 @@ if (process.env.BRIDGE_REAL_VERIFY_LISTEN_FILE) {
 }
 process.send?.({ type: 'listen', elapsedMs: listenElapsedMs });
 stage(\`listen:end \${host}:\${port}\`);
+stage('routes:import:start');
+const { downstreamApiKeysRoutes } = await import(${JSON.stringify(routeUrl)});
+stage('routes:import:end');
+stage('routes:register:start');
+await app.register(downstreamApiKeysRoutes);
+routesReady = true;
+const routeReadyElapsedMs = stage('routes:register:end');
+process.send?.({ type: 'routes-ready', elapsedMs: routeReadyElapsedMs });
 `, 'utf8');
   return childPath;
 }
 
-async function main() {
+export async function main(deps = {}) {
   const startedAt = Date.now();
-  const options = parseArgs(process.argv.slice(2));
-  if (!process.env.OPENAI_API_KEY) {
-    throw new Error('OPENAI_API_KEY is required for real verification');
-  }
+  const options = parseArgs(deps.argv || process.argv.slice(2));
+  const getPort = deps.getFreeLoopbackPort || getFreeLoopbackPort;
+  const fileExists = deps.existsSync || existsSync;
 
-  const serverEntry = resolve(options.metapiRepo, 'dist', 'server', 'index.js');
-  const migrateEntry = resolve(options.metapiRepo, 'dist', 'server', 'db', 'migrate.js');
-  const downstreamRouteEntry = resolve(options.metapiRepo, 'dist', 'server', 'routes', 'api', 'downstreamApiKeys.js');
-  const webIndex = resolve(options.metapiRepo, 'dist', 'web', 'index.html');
-  if (!existsSync(serverEntry)) throw new Error(`${serverEntry} is missing; build Meta API first`);
-  if (!existsSync(migrateEntry)) throw new Error(`${migrateEntry} is missing; build Meta API server first`);
-  if (!existsSync(downstreamRouteEntry)) throw new Error(`${downstreamRouteEntry} is missing; build Meta API server first`);
-  if (options.fullMetapi && !existsSync(webIndex)) throw new Error(`${webIndex} is missing; build Meta API web first`);
-
-  const port = await getFreeLoopbackPort();
+  const port = await getPort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const authToken = `bridge-real-verify-${process.pid}-${Date.now()}`;
   const proxyToken = `bridge-real-proxy-${process.pid}-${Date.now()}`;
-  const env = {
+  const env = withTlsVerificationEnv({
     ...process.env,
     METAPI_BASE_URL: baseUrl,
     METAPI_TOKEN: authToken,
     METAPI_PROBE_TIMEOUT_MS: process.env.METAPI_PROBE_TIMEOUT_MS || '3000',
     METAPI_PROBE_RETRIES: process.env.METAPI_PROBE_RETRIES || '12',
     METAPI_PROBE_RETRY_MS: process.env.METAPI_PROBE_RETRY_MS || '1000',
-  };
+  });
   const verifiedConfig = await loadVerifiedConfig(options.configPath, {
     METAPI_BASE_URL: baseUrl,
     METAPI_TOKEN: authToken,
   });
+  const credential = await resolveRealValidationCredential(verifiedConfig, env, deps);
+  if (!credential.ok) {
+    throw new Error(credential.message || 'OPENAI_API_KEY, validation.testKey, or Codex auth.json is required for real verification');
+  }
+  const checkConfig = withValidationCredential(verifiedConfig, credential);
+  const checkEnv = withValidationCredentialEnv(env, credential);
+
+  const serverEntry = resolve(options.metapiRepo, 'dist', 'server', 'index.js');
+  const migrateEntry = resolve(options.metapiRepo, 'dist', 'server', 'db', 'migrate.js');
+  const downstreamRouteEntry = resolve(options.metapiRepo, 'dist', 'server', 'routes', 'api', 'downstreamApiKeys.js');
+  const webIndex = resolve(options.metapiRepo, 'dist', 'web', 'index.html');
+  if (!fileExists(serverEntry)) throw new Error(`${serverEntry} is missing; build Meta API first`);
+  if (!fileExists(migrateEntry)) throw new Error(`${migrateEntry} is missing; build Meta API server first`);
+  if (!fileExists(downstreamRouteEntry)) throw new Error(`${downstreamRouteEntry} is missing; build Meta API server first`);
+  if (options.fullMetapi && !fileExists(webIndex)) throw new Error(`${webIndex} is missing; build Meta API web first`);
 
   const tempParent = resolve(repoRoot, '.tmp', 'real-verify-runs');
   await mkdir(tempParent, { recursive: true });
@@ -986,21 +1180,14 @@ async function main() {
   const metapiSpawnedAt = Date.now();
   const metapi = spawn(process.execPath, [options.fullMetapi ? serverEntry : minimalServerEntry], {
     cwd: options.metapiRepo,
-    env: {
-      ...process.env,
-      PORT: String(port),
-      HOST: '127.0.0.1',
-      DATA_DIR: metapiDataDir,
-      AUTH_TOKEN: authToken,
-      PROXY_TOKEN: proxyToken,
-      METAPI_STARTUP_TIMING: '1',
-      METAPI_REQUEST_LOGGER: '0',
-      METAPI_DISABLE_BACKGROUND_SERVICES: '1',
-      METAPI_DEFER_STARTUP_ROUTE_REBUILD: '1',
-      METAPI_FAST_SMOKE_STARTUP: '1',
-      BRIDGE_REAL_VERIFY_SKIP_MIGRATIONS: templateExists ? '1' : '0',
-      BRIDGE_REAL_VERIFY_LISTEN_FILE: listenHintPath,
-    },
+    env: createMetapiChildEnv(env, {
+      port,
+      metapiDataDir,
+      authToken,
+      proxyToken,
+      templateExists,
+      listenHintPath,
+    }),
     shell: false,
     stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     windowsHide: true,
@@ -1012,6 +1199,7 @@ async function main() {
   metapi.stdout.pipe(createWriteStream(stdoutPath, { flags: 'a' }));
   metapi.stderr.pipe(createWriteStream(stderrPath, { flags: 'a' }));
   const listenHint = createMetapiListenHint(metapi, { filePath: listenHintPath, parentStartedAt: metapiSpawnedAt });
+  const routeReadyHint = options.fullMetapi ? null : createMetapiRouteReadyHint(metapi, { parentStartedAt: metapiSpawnedAt });
   const tcpListenHintPromise = waitForTcpListenHint(baseUrl, metapi, { parentStartedAt: metapiSpawnedAt });
   const firstListenHintPromise = Promise.any([
     listenHint.promise,
@@ -1024,10 +1212,12 @@ async function main() {
     const healthPromise = waitForMetapi(baseUrl, metapi, options.timeoutMs, firstListenHintPromise, { parentStartedAt: metapiSpawnedAt }).catch((error) => {
       throw new Error(`${error?.message || String(error)}; pid=${metapi.pid}; port=${port}; stdout=${stdoutPath}; stderr=${stderrPath}`);
     });
-    const routeStartPromise = waitForRouteStart(metapi, healthPromise, firstListenHintPromise);
+    const routeStartPromise = options.fullMetapi
+      ? waitForRouteStart(metapi, healthPromise, firstListenHintPromise)
+      : routeReadyHint.promise;
     const checksCanOverlapStartup = !options.subprocessChecks;
     const metapiReadyPromise = templateExists ? routeStartPromise : templateReady.promise;
-    let checksPromise = checksCanOverlapStartup ? settlePromise(runInProcessChecks(options, env, verifiedConfig, routeStartPromise, metapiReadyPromise)) : null;
+    let checksPromise = checksCanOverlapStartup ? settlePromise(runInProcessChecks(options, checkEnv, checkConfig, routeStartPromise, metapiReadyPromise)) : null;
     const health = await healthPromise;
     if (!existsSync(templateDbPath) && existsSync(metapiDbPath)) {
       await mkdir(cacheDir, { recursive: true });
@@ -1035,9 +1225,9 @@ async function main() {
     }
     templateReady.resolve();
     if (!checksPromise && !options.subprocessChecks) {
-      checksPromise = settlePromise(runInProcessChecks(options, env, verifiedConfig, null, Promise.resolve()));
+      checksPromise = settlePromise(runInProcessChecks(options, checkEnv, checkConfig, null, Promise.resolve()));
     }
-    const checks = options.subprocessChecks ? await runSubprocessChecks(options, env) : await checksPromise;
+    const checks = options.subprocessChecks ? await runSubprocessChecks(options, checkEnv) : await checksPromise;
     if (checks.error) throw checks.error;
     const checkResults = checks.value || checks;
     const { probe, importTest, scan } = checkResults;
@@ -1078,6 +1268,7 @@ async function main() {
   } finally {
     templateReady.reject(new Error('Meta API verification stopped before template became ready'));
     listenHint.stop();
+    routeReadyHint?.stop();
     await stopChild(metapi);
     await rm(resolve(tempRoot, 'metapi-data'), { recursive: true, force: true });
   }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { makeTempDir } from '../test-support/tempDir.js';
@@ -14,6 +14,7 @@ function execNode(args, options = {}) {
         ...process.env,
         OPENAI_API_KEY: '',
         ...(cwd === process.cwd() ? {} : { GIT_CEILING_DIRECTORIES: dirname(cwd) }),
+        ...(options.env || {}),
       },
     }, (error, stdout, stderr) => {
       resolve({
@@ -58,10 +59,166 @@ test('release check help exits cleanly', async () => {
   assert.equal(result.code, 0);
   assert.match(result.stdout, /Usage:/);
   assert.match(result.stdout, /verify:release:real/);
+  assert.match(result.stdout, /scan-handoff-check\.mjs/);
+  assert.match(result.stdout, /verify:scan-handoff:wait/);
   assert.match(result.stdout, /publish-check\.mjs/);
   assert.match(result.stdout, /git diff --cached --check/);
   assert.match(result.stdout, /push remote presence report/);
   assert.equal(result.stderr, '');
+});
+
+test('scan handoff check help exits cleanly', async () => {
+  const result = await execNode(['scripts/scan-handoff-check.mjs', '--help']);
+
+  assert.equal(result.code, 0);
+  assert.match(result.stdout, /Usage:/);
+  assert.match(result.stdout, /verify:scan-handoff/);
+  assert.match(result.stdout, /verify:scan-handoff:wait/);
+  assert.match(result.stdout, /without printing message content/);
+  assert.equal(result.stderr, '');
+});
+
+test('release check real mode rejects invalid real gate arguments early', async () => {
+  const result = await execNode([
+    'scripts/release-check.mjs',
+    '--real',
+    '--timeout-ms',
+    '9999',
+    '--scan-limit',
+    '1',
+  ]);
+
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /fatal: --timeout-ms must be at least 10000/);
+  assert.doesNotMatch(result.stdout + result.stderr, /release-check: release script syntax/);
+  assert.doesNotMatch(result.stdout + result.stderr, /scan handoff input check/);
+});
+
+test('release check real mode delegates validation key handling to real verification', async () => {
+  const dir = await makeTempDir('bridge-release-real-delegate-');
+  await mkdir(join(dir, 'scripts'), { recursive: true });
+  await mkdir(join(dir, 'test'), { recursive: true });
+
+  await writeFile(join(dir, 'scripts', 'release-check.mjs'), 'export {};\n', 'utf8');
+  await writeFile(join(dir, 'scripts', 'scan-handoff-check.mjs'), `
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+const previous = existsSync('scan-handoff-ran.json')
+  ? JSON.parse(readFileSync('scan-handoff-ran.json', 'utf8'))
+  : { count: 0 };
+writeFileSync('scan-handoff-ran.json', JSON.stringify({
+  count: previous.count + 1,
+  argv: process.argv.slice(2),
+  openaiApiKey: process.env.OPENAI_API_KEY || null,
+}), 'utf8');
+`, 'utf8');
+  await writeFile(join(dir, 'scripts', 'publish-check.mjs'), 'export {};\n', 'utf8');
+  await writeFile(join(dir, 'scripts', 'publish-private.mjs'), 'export {};\n', 'utf8');
+  await writeFile(join(dir, 'scripts', 'real-verify-with-metapi.mjs'), `
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+const previous = existsSync('real-ran.json')
+  ? JSON.parse(readFileSync('real-ran.json', 'utf8'))
+  : { count: 0 };
+writeFileSync('real-ran.json', JSON.stringify({
+  count: previous.count + 1,
+  argv: process.argv.slice(2),
+  openaiApiKey: process.env.OPENAI_API_KEY || null,
+}), 'utf8');
+`, 'utf8');
+  await writeFile(join(dir, 'test', 'fixture.test.js'), `
+import test from 'node:test';
+test('fixture passes', () => {});
+`, 'utf8');
+  await writeFile(join(dir, 'config.local.json'), JSON.stringify({
+    validation: {
+      testKey: 'configured-release-secret',
+    },
+  }), 'utf8');
+
+  try {
+    assert.equal((await execGit(['init'], { cwd: dir })).code, 0);
+
+    const result = await execNode([
+      join(process.cwd(), 'scripts/release-check.mjs'),
+      '--real',
+      'config.local.json',
+      '10000',
+      '1',
+    ], { cwd: dir });
+    const handoffMarker = JSON.parse(await readFile(join(dir, 'scan-handoff-ran.json'), 'utf8'));
+    const marker = JSON.parse(await readFile(join(dir, 'real-ran.json'), 'utf8'));
+
+    assert.equal(result.code, 0);
+    assert.match(result.stdout, /release-check: scan handoff input check/);
+    assert.match(result.stdout, /release-check: real verification 1\/3/);
+    assert.match(result.stdout, /release-check: real verification 3\/3/);
+    assert.equal(handoffMarker.count, 1);
+    assert.deepEqual(handoffMarker.argv, ['config.local.json', '1']);
+    assert.equal(handoffMarker.openaiApiKey, null);
+    assert.equal(marker.count, 3);
+    assert.deepEqual(marker.argv, ['config.local.json', '10000', '1']);
+    assert.equal(marker.openaiApiKey, null);
+    assert.doesNotMatch(result.stdout, /configured-release-secret/);
+    assert.doesNotMatch(result.stderr, /configured-release-secret/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('release check real mode stops before real verification when scan handoff is not ready', async () => {
+  const dir = await makeTempDir('bridge-release-real-handoff-');
+  await mkdir(join(dir, 'scripts'), { recursive: true });
+  await mkdir(join(dir, 'test'), { recursive: true });
+
+  await writeFile(join(dir, 'scripts', 'release-check.mjs'), 'export {};\n', 'utf8');
+  await writeFile(join(dir, 'scripts', 'scan-handoff-check.mjs'), `
+import { writeFileSync } from 'node:fs';
+writeFileSync('scan-handoff-ran.json', JSON.stringify({
+  argv: process.argv.slice(2),
+  openaiApiKey: process.env.OPENAI_API_KEY || null,
+}), 'utf8');
+console.error('scan handoff input is not ready');
+process.exitCode = 1;
+`, 'utf8');
+  await writeFile(join(dir, 'scripts', 'publish-check.mjs'), 'export {};\n', 'utf8');
+  await writeFile(join(dir, 'scripts', 'publish-private.mjs'), 'export {};\n', 'utf8');
+  await writeFile(join(dir, 'scripts', 'real-verify-with-metapi.mjs'), `
+import { writeFileSync } from 'node:fs';
+writeFileSync('real-ran.json', 'true', 'utf8');
+`, 'utf8');
+  await writeFile(join(dir, 'test', 'fixture.test.js'), `
+import test from 'node:test';
+test('fixture passes', () => {});
+`, 'utf8');
+  await writeFile(join(dir, 'config.local.json'), JSON.stringify({
+    validation: {
+      testKey: 'configured-release-secret',
+    },
+  }), 'utf8');
+
+  try {
+    const result = await execNode([
+      join(process.cwd(), 'scripts/release-check.mjs'),
+      '--real',
+      'config.local.json',
+      '10000',
+      '7',
+    ], { cwd: dir });
+    const handoffMarker = JSON.parse(await readFile(join(dir, 'scan-handoff-ran.json'), 'utf8'));
+
+    assert.equal(result.code, 1);
+    assert.match(result.stdout, /release-check: scan handoff input check/);
+    assert.doesNotMatch(result.stdout, /release-check: real verification 1\/3/);
+    assert.match(result.stderr, /scan handoff input is not ready/);
+    assert.match(result.stderr, /fatal: scan handoff input check failed: exit=1 signal=none/);
+    assert.deepEqual(handoffMarker.argv, ['config.local.json', '7']);
+    assert.equal(handoffMarker.openaiApiKey, null);
+    assert.doesNotMatch(result.stdout, /configured-release-secret/);
+    assert.doesNotMatch(result.stderr, /configured-release-secret/);
+    await assert.rejects(() => readFile(join(dir, 'real-ran.json'), 'utf8'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test('publish check help exits cleanly', async () => {
@@ -75,6 +232,16 @@ test('publish check help exits cleanly', async () => {
   assert.match(result.stdout, /release notes exist and name/);
   assert.match(result.stdout, /git push remote/);
   assert.equal(result.stderr, '');
+});
+
+test('release evidence docs distinguish historical runs from current checkout proof', async () => {
+  const release = await readFile(join(process.cwd(), 'docs/release-0.5.0.md'), 'utf8');
+  const workQueue = await readFile(join(process.cwd(), 'docs/work-queue.md'), 'utf8');
+
+  assert.match(release, /historical 0\.5\.0 release-preparation results/i);
+  assert.match(release, /Current checkout validation must rerun `npm run verify:release`/);
+  assert.match(workQueue, /cumulative historical evidence/);
+  assert.match(workQueue, /NAS deployment remains blocked until an approved deployment target/);
 });
 
 test('private publish help exits cleanly', async () => {
@@ -417,6 +584,97 @@ test('index config failures print a concise fatal message', async () => {
   }
 });
 
+test('index probe removes disabled TLS verification env from report', async () => {
+  const dir = await makeTempDir('bridge-index-probe-tls-');
+  const configPath = join(dir, 'probe.json');
+  await writeFile(configPath, JSON.stringify({
+    misskey: {
+      baseUrl: 'http://127.0.0.1:65535',
+      token: 'token',
+      channels: [],
+      probeTimeoutMs: 10,
+      streamProbeTimeoutMs: 10,
+    },
+    match: {
+      roomIds: [],
+    },
+    output: {
+      path: join(dir, 'out.txt'),
+    },
+    validation: {
+      baseUrl: 'https://127.0.0.1:65535/v1',
+      testKey: 'sk-test',
+      timeoutMs: 10,
+    },
+    metapi: {
+      baseUrl: 'http://127.0.0.1:65535',
+      token: 'token',
+      timeoutMs: 10,
+    },
+    codexAuth: {
+      path: dir,
+    },
+  }), 'utf8');
+
+  try {
+    const result = await execNode(['src/index.js', '--probe', configPath], {
+      env: { NODE_TLS_REJECT_UNAUTHORIZED: '0' },
+    });
+    const body = JSON.parse(result.stdout);
+
+    assert.equal(result.code, 1);
+    assert.equal(result.stderr, '');
+    assert.deepEqual(body.environment, {
+      tlsVerificationDisabledEnvRemoved: true,
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('index import-test removes disabled TLS verification env from report', async () => {
+  const dir = await makeTempDir('bridge-index-import-tls-');
+  const configPath = join(dir, 'import.json');
+  await writeFile(configPath, JSON.stringify({
+    misskey: {
+      baseUrl: 'https://misskey.example',
+      token: 'token',
+    },
+    match: {
+      roomIds: [],
+    },
+    output: {
+      path: join(dir, 'out.txt'),
+    },
+    validation: {
+      baseUrl: 'https://api.example/v1',
+    },
+    metapi: {
+      baseUrl: 'http://127.0.0.1:65535',
+      token: 'token',
+    },
+  }), 'utf8');
+
+  try {
+    const result = await execNode(['src/index.js', '--import-test-key', configPath], {
+      env: {
+        CODEX_HOME: join(dir, 'codex-home'),
+        NODE_TLS_REJECT_UNAUTHORIZED: '0',
+      },
+    });
+    const body = JSON.parse(result.stdout);
+
+    assert.equal(result.code, 1);
+    assert.equal(result.stderr, '');
+    assert.equal(body.status, 'missing_key');
+    assert.deepEqual(body.environment, {
+      tlsVerificationDisabledEnvRemoved: true,
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('index scan prints queue and Meta API preflight stats', async () => {
   const dir = await makeTempDir('bridge-index-scan-');
   const configPath = join(dir, 'scan.json');
@@ -442,12 +700,18 @@ test('index scan prints queue and Meta API preflight stats', async () => {
   }), 'utf8');
 
   try {
-    const result = await execNode(['src/index.js', '--scan-once', configPath]);
+    const result = await execNode(['src/index.js', '--scan-once', configPath], {
+      env: { NODE_TLS_REJECT_UNAUTHORIZED: '0' },
+    });
     const body = JSON.parse(result.stdout);
 
     assert.equal(result.code, 0);
+    assert.equal(result.stderr, '');
     assert.equal(body.scanned, 0);
     assert.deepEqual(body.counts, {});
+    assert.deepEqual(body.environment, {
+      tlsVerificationDisabledEnvRemoved: true,
+    });
     assert.equal(typeof body.queue.dropped, 'number');
     assert.deepEqual(body.metapiPreflight, {
       checks: 0,
@@ -458,6 +722,45 @@ test('index scan prints queue and Meta API preflight stats', async () => {
       cacheTtlMs: 30000,
       failureCacheTtlMs: 5000,
     });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('index scan exits nonzero when room history scan records errors', async () => {
+  const dir = await makeTempDir('bridge-index-scan-error-');
+  const configPath = join(dir, 'scan-error.json');
+  await writeFile(configPath, JSON.stringify({
+    misskey: {
+      baseUrl: 'http://127.0.0.1:65535',
+      token: 'token',
+      historyTimeoutMs: 10,
+    },
+    match: {
+      roomIds: ['room-1'],
+    },
+    output: {
+      path: join(dir, 'out.txt'),
+    },
+    validation: {
+      baseUrl: 'https://api.example/v1',
+    },
+    metapi: {
+      baseUrl: 'http://127.0.0.1:4000',
+      token: 'token',
+    },
+  }), 'utf8');
+
+  try {
+    const result = await execNode(['src/index.js', '--scan-once', configPath]);
+    const body = JSON.parse(result.stdout);
+
+    assert.equal(result.code, 1);
+    assert.equal(body.scanned, 1);
+    assert.equal(body.counts.scan_error, 1);
+    assert.match(result.stderr, /room 1:/);
+    assert.equal(result.stderr.includes('room-1'), false);
+    assert.equal(result.stdout.includes('room-1'), false);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
