@@ -60,10 +60,21 @@ test('release check help exits cleanly', async () => {
   assert.match(result.stdout, /Usage:/);
   assert.match(result.stdout, /verify:release:real/);
   assert.match(result.stdout, /scan-handoff-check\.mjs/);
+  assert.match(result.stdout, /release-status\.mjs/);
   assert.match(result.stdout, /verify:scan-handoff:wait/);
   assert.match(result.stdout, /publish-check\.mjs/);
   assert.match(result.stdout, /git diff --cached --check/);
   assert.match(result.stdout, /push remote presence report/);
+  assert.equal(result.stderr, '');
+});
+
+test('release status help exits cleanly', async () => {
+  const result = await execNode(['scripts/release-status.mjs', '--help']);
+
+  assert.equal(result.code, 0);
+  assert.match(result.stdout, /verify:release-status/);
+  assert.match(result.stdout, /token-safe scan handoff/);
+  assert.match(result.stdout, /one token-safe JSON status report/);
   assert.equal(result.stderr, '');
 });
 
@@ -112,6 +123,7 @@ writeFileSync('scan-handoff-ran.json', JSON.stringify({
   openaiApiKey: process.env.OPENAI_API_KEY || null,
 }), 'utf8');
 `, 'utf8');
+  await writeFile(join(dir, 'scripts', 'release-status.mjs'), 'export {};\n', 'utf8');
   await writeFile(join(dir, 'scripts', 'publish-check.mjs'), 'export {};\n', 'utf8');
   await writeFile(join(dir, 'scripts', 'publish-private.mjs'), 'export {};\n', 'utf8');
   await writeFile(join(dir, 'scripts', 'real-verify-with-metapi.mjs'), `
@@ -180,6 +192,7 @@ writeFileSync('scan-handoff-ran.json', JSON.stringify({
 console.error('scan handoff input is not ready');
 process.exitCode = 1;
 `, 'utf8');
+  await writeFile(join(dir, 'scripts', 'release-status.mjs'), 'export {};\n', 'utf8');
   await writeFile(join(dir, 'scripts', 'publish-check.mjs'), 'export {};\n', 'utf8');
   await writeFile(join(dir, 'scripts', 'publish-private.mjs'), 'export {};\n', 'utf8');
   await writeFile(join(dir, 'scripts', 'real-verify-with-metapi.mjs'), `
@@ -216,6 +229,123 @@ test('fixture passes', () => {});
     assert.doesNotMatch(result.stdout, /configured-release-secret/);
     assert.doesNotMatch(result.stderr, /configured-release-secret/);
     await assert.rejects(() => readFile(join(dir, 'real-ran.json'), 'utf8'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('release status reports scan handoff blocker without printing secrets', async () => {
+  const dir = await makeTempDir('bridge-release-status-blocked-');
+  await mkdir(join(dir, 'scripts'), { recursive: true });
+  await writeFile(join(dir, 'package.json'), JSON.stringify({
+    name: 'misskey-key-bridge',
+    version: '0.5.0',
+  }), 'utf8');
+  await writeFile(join(dir, 'scripts', 'release-check.mjs'), `
+console.log('release fixture passed');
+`, 'utf8');
+  await writeFile(join(dir, 'scripts', 'scan-handoff-check.mjs'), `
+console.log(JSON.stringify({
+  readyForStrictScan: false,
+  totals: {
+    roomsChecked: 1,
+    scanErrors: 0,
+    fetched: 100,
+    allowedSenderMessages: 0,
+    matchedKeyLikeMessages: 0,
+    probeSeenInConfiguredRooms: 0
+  },
+  timings: { roomScanMs: 12 },
+  failure: {
+    code: 'no_allowed_sender_messages',
+    nextAction: 'have an allowed sender post the public scan handoff probe',
+    actions: ['post the public probe from the allowed sender']
+  }
+}, null, 2));
+console.error('scan-handoff-check: action: post the public probe from the allowed sender');
+process.exitCode = 1;
+`, 'utf8');
+  await writeFile(join(dir, 'scripts', 'publish-check.mjs'), `
+console.error('fatal: Publish check failed: HEAD is not tagged as v0.5.0');
+process.exitCode = 1;
+`, 'utf8');
+  await writeFile(join(dir, 'config.local.json'), JSON.stringify({
+    validation: {
+      testKey: 'configured-release-secret',
+    },
+  }), 'utf8');
+
+  try {
+    const result = await execNode([
+      join(process.cwd(), 'scripts/release-status.mjs'),
+      'config.local.json',
+      '100',
+    ], { cwd: dir });
+    const report = JSON.parse(result.stdout);
+
+    assert.equal(result.code, 1);
+    assert.equal(report.ok, false);
+    assert.equal(report.version, '0.5.0');
+    assert.equal(report.checks.release.ok, true);
+    assert.equal(report.checks.scanHandoff.readyForStrictScan, false);
+    assert.equal(report.checks.scanHandoff.failureCode, 'no_allowed_sender_messages');
+    assert.equal(report.checks.publish.missingVersionTag, true);
+    assert.equal(report.decision.canRunStrictReal, false);
+    assert.match(report.decision.nextAction, /allowed sender/);
+    assert.match(report.decision.actions[0], /public probe/);
+    assert.doesNotMatch(result.stdout, /configured-release-secret/);
+    assert.equal(result.stderr, '');
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('release status keeps tag blocked until strict real gate is rerun', async () => {
+  const dir = await makeTempDir('bridge-release-status-tag-');
+  await mkdir(join(dir, 'scripts'), { recursive: true });
+  await writeFile(join(dir, 'package.json'), JSON.stringify({
+    name: 'misskey-key-bridge',
+    version: '0.5.0',
+  }), 'utf8');
+  await writeFile(join(dir, 'scripts', 'release-check.mjs'), 'export {};\n', 'utf8');
+  await writeFile(join(dir, 'scripts', 'scan-handoff-check.mjs'), `
+console.log(JSON.stringify({
+  readyForStrictScan: true,
+  totals: {
+    roomsChecked: 1,
+    scanErrors: 0,
+    fetched: 100,
+    allowedSenderMessages: 1,
+    matchedKeyLikeMessages: 1,
+    probeSeenInConfiguredRooms: 1
+  },
+  timings: { roomScanMs: 10 }
+}));
+`, 'utf8');
+  await writeFile(join(dir, 'scripts', 'publish-check.mjs'), `
+console.error('fatal: Publish check failed: HEAD is not tagged as v0.5.0');
+process.exitCode = 1;
+`, 'utf8');
+
+  try {
+    const result = await execNode([
+      join(process.cwd(), 'scripts/release-status.mjs'),
+      '--config',
+      'config.local.json',
+      '--scan-limit',
+      '100',
+    ], { cwd: dir });
+    const report = JSON.parse(result.stdout);
+
+    assert.equal(result.code, 1);
+    assert.equal(report.checks.release.ok, true);
+    assert.equal(report.checks.scanHandoff.readyForStrictScan, true);
+    assert.equal(report.checks.publish.missingVersionTag, true);
+    assert.equal(report.decision.canRunStrictReal, true);
+    assert.equal(report.decision.canTag, false);
+    assert.match(report.decision.nextAction, /verify:release:real/);
+    assert.match(report.decision.nextAction, /tag v0\.5\.0/);
+    assert.equal(result.stderr, '');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

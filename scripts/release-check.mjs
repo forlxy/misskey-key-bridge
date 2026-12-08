@@ -91,6 +91,7 @@ function printHelp() {
 Checks:
   node --check scripts/release-check.mjs
   node --check scripts/scan-handoff-check.mjs
+  node --check scripts/release-status.mjs
   node --check scripts/real-verify-with-metapi.mjs
   node --check scripts/publish-check.mjs
   npm test
@@ -113,6 +114,7 @@ async function main() {
 
   await runStep('release script syntax', process.execPath, ['--check', 'scripts/release-check.mjs']);
   await runStep('scan handoff script syntax', process.execPath, ['--check', 'scripts/scan-handoff-check.mjs']);
+  await runStep('release status script syntax', process.execPath, ['--check', 'scripts/release-status.mjs']);
   await runStep('real verification script syntax', process.execPath, ['--check', 'scripts/real-verify-with-metapi.mjs']);
   await runStep('publish script syntax', process.execPath, ['--check', 'scripts/publish-check.mjs']);
   await runStep('private publish script syntax', process.execPath, ['--check', 'scripts/publish-private.mjs']);
